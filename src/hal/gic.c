@@ -1,0 +1,98 @@
+/*
+ * gic.c - RPU interrupt controller (Arm PL390 GIC)
+ */
+
+#include <stddef.h>
+
+#include "gic.h"
+#include "xil_exception.h"
+
+#define REG32(addr)         (*(volatile uint32_t *)(addr))
+#define REG8(addr)          (*(volatile uint8_t *)(addr))
+
+#define GICD_BASE           0xF9000000U     /* distributor, shared by both cores */
+#define GICC_BASE           0xF9001000U     /* CPU interface, banked per core */
+
+#define GICD_CTLR           REG32(GICD_BASE + 0x000)
+#define GICD_TYPER          REG32(GICD_BASE + 0x004)
+#define GICD_ISENABLER(n)   REG32(GICD_BASE + 0x100 + 4 * (n))
+#define GICD_ICENABLER(n)   REG32(GICD_BASE + 0x180 + 4 * (n))
+#define GICD_ICPENDR(n)     REG32(GICD_BASE + 0x280 + 4 * (n))
+#define GICD_IPRIORITYR(id) REG8(GICD_BASE + 0x400 + (id))
+#define GICD_ITARGETSR(id)  REG8(GICD_BASE + 0x800 + (id))
+
+#define GICC_CTLR           REG32(GICC_BASE + 0x00)
+#define GICC_PMR            REG32(GICC_BASE + 0x04)
+#define GICC_IAR            REG32(GICC_BASE + 0x0C)
+#define GICC_EOIR           REG32(GICC_BASE + 0x10)
+
+#define GIC_SPURIOUS        1020U           /* IAR IDs from here up mean "nothing" */
+#define GIC_MAX_IRQS        256U            /* table size; the real count is in TYPER */
+
+struct gic_vector {
+    gic_handler_t handler;
+    void *ctx;
+};
+
+static struct gic_vector vectors[GIC_MAX_IRQS];
+static unsigned int n_irqs;
+
+static void gic_dispatch(void *unused)
+{
+    (void)unused;
+
+    /* Serve everything pending for this core before returning */
+    for (;;) {
+        uint32_t iar = GICC_IAR;
+        unsigned int id = iar & 0x3FFU;
+
+        if (id >= GIC_SPURIOUS)
+            break;
+        if (id < GIC_MAX_IRQS && vectors[id].handler)
+            vectors[id].handler(vectors[id].ctx);
+        GICC_EOIR = iar;
+    }
+}
+
+void gic_init(void)
+{
+    n_irqs = ((GICD_TYPER & 0x1FU) + 1U) * 32U;
+    if (n_irqs > GIC_MAX_IRQS)
+        n_irqs = GIC_MAX_IRQS;
+
+    /*
+     * The distributor is shared: just make sure it is on. Writing 1 again is
+     * harmless if the other core already enabled it.
+     */
+    GICD_CTLR = 1U;
+
+    GICC_PMR = 0xF0U;           /* let priorities 0x00..0xE8 through */
+    GICC_CTLR = 1U;
+
+    Xil_ExceptionRegisterHandler(XIL_EXCEPTION_ID_IRQ_INT, gic_dispatch, NULL);
+}
+
+int gic_connect(unsigned int id, gic_handler_t handler, void *ctx, uint8_t priority)
+{
+    if (id >= n_irqs || id < 32U)   /* SPIs only: SGIs/PPIs are not routed */
+        return -1;
+
+    gic_disable(id);
+    vectors[id].handler = handler;
+    vectors[id].ctx = ctx;
+
+    GICD_IPRIORITYR(id) = priority;
+    GICD_ITARGETSR(id) = 1U << R5_CORE;                 /* this core only */
+    GICD_ICPENDR(id / 32U) = 1U << (id % 32U);          /* drop a stale edge */
+    return 0;
+}
+
+void gic_enable(unsigned int id)
+{
+    GICD_ISENABLER(id / 32U) = 1U << (id % 32U);
+}
+
+void gic_disable(unsigned int id)
+{
+    GICD_ICENABLER(id / 32U) = 1U << (id % 32U);
+}

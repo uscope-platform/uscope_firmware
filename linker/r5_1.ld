@@ -9,10 +9,18 @@
 MEMORY
 {
     ATCM (rwx) : ORIGIN = 0x00000000, LENGTH = 64K
-    BTCM (rw)  : ORIGIN = 0x00020000, LENGTH = 64K
+    BTCM (rw)  : ORIGIN = 0x00020000, LENGTH = 64K - 12
+
+    /*
+     * Last 12 bytes of BTCM: shared memory mailbox, written by ucube_lkm
+     * through the global address 0xFFEBFFF4. Not part of any
+     * loaded section: remoteproc only zeroes it when loading the image.
+     */
+    MAILBOX (rw) : ORIGIN = 0x00020000 + 64K - 12, LENGTH = 12
 }
 
 REGION_ALIAS("REGION_CODE", ATCM);
 REGION_ALIAS("REGION_DATA", BTCM);
+REGION_ALIAS("REGION_MAILBOX", MAILBOX);
 
 INCLUDE r5_sections.ld

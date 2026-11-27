@@ -5,9 +5,10 @@
  * Copyright (C) 2023 - 2025 Advanced Micro Devices, Inc. All Rights Reserved.
  * SPDX-License-Identifier: MIT
  *
- * The including script defines two memory regions:
- *   REGION_CODE  vectors, boot code, text, read-only data (ATCM)
- *   REGION_DATA  data, bss, heap and all stacks           (BTCM)
+ * The including script defines three memory regions:
+ *   REGION_CODE     vectors, boot code, text, read-only data (ATCM)
+ *   REGION_DATA     data, bss, heap and all stacks           (BTCM)
+ *   REGION_MAILBOX  shared memory mailbox for Linux          (end of BTCM)
  * Everything is loaded in place by remoteproc, so there is no load/run
  * address split and nothing is copied at startup.
  */
@@ -20,7 +21,13 @@ _IRQ_STACK_SIZE        = DEFINED(_IRQ_STACK_SIZE)        ? _IRQ_STACK_SIZE      
 _FIQ_STACK_SIZE        = DEFINED(_FIQ_STACK_SIZE)        ? _FIQ_STACK_SIZE        : 1024;
 _UNDEF_STACK_SIZE      = DEFINED(_UNDEF_STACK_SIZE)      ? _UNDEF_STACK_SIZE      : 1024;
 
-ENTRY(_boot)
+/*
+ * The R5 starts at its reset vector, address 0, which branches to _boot.
+ * remoteproc hands the ELF entry point to the PMU firmware as the boot
+ * address, and on ZynqMP anything but 0 is rejected as a DDR boot
+ * ("failed to set RPU Boot address"): the entry must be the vector table.
+ */
+ENTRY(_vector_table)
 
 SECTIONS
 {
@@ -177,11 +184,27 @@ SECTIONS
         __undef_stack = .;
     } > REGION_DATA
 
+    /* ---- REGION_MAILBOX ---------------------------------------------- */
+
+    /*
+     * Shared memory mailbox (struct shm_mailbox, shm.c). Written by Linux
+     * through the core's global TCM address. It has no file contents (remoteproc
+     * zeroes it on load) and the startup code does not clear it: the firmware
+     * initialises it itself, in shm_mailbox_init().
+     */
+    .shm_mailbox (NOLOAD) : {
+        KEEP (*(.shm_mailbox))
+    } > REGION_MAILBOX
+
     /DISCARD/ : {
         *(.note.GNU-stack)
         *(.gnu_debuglink)
     }
 }
+
+/* ucube_lkm writes the mailbox at BTCM offset 0xFFF4: keep both sides in step */
+ASSERT(ADDR(.shm_mailbox) == 0x2FFF4 && SIZEOF(.shm_mailbox) == 12,
+       "the shm mailbox must be the last 12 bytes of BTCM (0x2FFF4)")
 
 /* The R5 takes exceptions at address 0 (LOVEC): nothing may come first */
 ASSERT(_vector_table == ORIGIN(REGION_CODE) && ORIGIN(REGION_CODE) == 0,

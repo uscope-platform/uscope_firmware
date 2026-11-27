@@ -35,6 +35,13 @@ The configure step prints the compiler, the newlib version and the library
 variant it picked, and stops if the toolchain has no hard-float newlib for the
 R5.
 
+### Shared memory
+
+`ucube_lkm` allocates each core's shared memory window when it loads, so the
+firmware learns the address at run time. The module writes it into a 12-byte
+mailbox in the last bytes of the core's BTCM, then rings the core. See
+`src/hal/shm.h` for the handshake. Nothing needs configuring at build time.
+
 ### Using a compiler that is not in PATH
 
 Set `R5_TOOLCHAIN_PATH` to its `bin/` directory, either as an environment
@@ -63,6 +70,13 @@ your local one).
 
 ## Layout
 
+- `src/main.cpp`: entry point. It creates the `uscope::EventLoop`,
+  registers the application's callbacks (`on_request`, `on_window`) and runs
+  it
+- `src/core/`: `EventLoop` (C++), the background loop that owns the
+  interrupt setup, the doorbell and the shared memory handshake with Linux
+- `src/hal/`: register-level drivers (C): GIC, IPI doorbell, shared memory
+  window and mailbox
 - `src/init/`: CPU startup, vectors, MPU and cache code, from the Xilinx
   standalone BSP (MIT), with the SDT/lopper paths removed
 - `Includes/`: headers for the above, plus `r5_config.h`, the hand-written

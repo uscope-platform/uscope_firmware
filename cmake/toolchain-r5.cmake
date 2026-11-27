@@ -26,6 +26,7 @@ find_program(R5_GCC NAMES arm-none-eabi-gcc armr5-none-eabi-gcc NAMES_PER_DIR
 string(REGEX REPLACE "gcc$" "" R5_PREFIX "${R5_GCC}")
 
 set(CMAKE_C_COMPILER   ${R5_GCC})
+set(CMAKE_CXX_COMPILER ${R5_PREFIX}g++)
 set(CMAKE_ASM_COMPILER ${R5_GCC})
 set(CMAKE_OBJCOPY      ${R5_PREFIX}objcopy CACHE FILEPATH "")
 set(CMAKE_SIZE         ${R5_PREFIX}size    CACHE FILEPATH "")
@@ -34,6 +35,7 @@ set(CMAKE_SIZE         ${R5_PREFIX}size    CACHE FILEPATH "")
 # flags so compiler checks, newlib multilib selection and the link all agree.
 set(R5_CPU_FLAGS "-mcpu=cortex-r5 -marm -mfpu=vfpv3-d16 -mfloat-abi=hard")
 set(CMAKE_C_FLAGS_INIT   "${R5_CPU_FLAGS}")
+set(CMAKE_CXX_FLAGS_INIT "${R5_CPU_FLAGS}")
 set(CMAKE_ASM_FLAGS_INIT "${R5_CPU_FLAGS}")
 
 # No OS to run test executables on

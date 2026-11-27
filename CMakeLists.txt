@@ -8,7 +8,18 @@ if(NOT CMAKE_TOOLCHAIN_FILE)
         CACHE FILEPATH "Cross toolchain file")
 endif()
 
-project(uscope_firmware C ASM)
+project(uscope_firmware C CXX ASM)
+
+# C++ for the firmware's own code, without the parts that need runtime
+# support on bare metal: no exceptions, no RTTI, no locks around statics
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+add_compile_options(
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>
+    $<$<COMPILE_LANGUAGE:CXX>:-fno-threadsafe-statics>
+)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
@@ -104,9 +115,13 @@ foreach(_crt crti crtbegin crtend crtn)
     endif()
 endforeach()
 
-# The crt objects must sit around everything else on the link line
-set(CMAKE_C_LINK_EXECUTABLE
-    "<CMAKE_C_COMPILER> <FLAGS> <CMAKE_C_LINK_FLAGS> <LINK_FLAGS> ${CRT_crti} ${CRT_crtbegin} <OBJECTS> -o <TARGET> <LINK_LIBRARIES> ${CRT_crtend} ${CRT_crtn}")
+# The crt objects must sit around everything else on the link line. The
+# firmware links as C++ (it has C++ sources); the C rule is kept for C-only
+# targets.
+foreach(_lang C CXX)
+    set(CMAKE_${_lang}_LINK_EXECUTABLE
+        "<CMAKE_${_lang}_COMPILER> <FLAGS> <CMAKE_${_lang}_LINK_FLAGS> <LINK_FLAGS> ${CRT_crti} ${CRT_crtbegin} <OBJECTS> -o <TARGET> <LINK_LIBRARIES> ${CRT_crtend} ${CRT_crtn}")
+endforeach()
 
 # One firmware per RPU core: uscope_firmware_r5_<core>.elf, linked with
 # linker/r5_<core>.ld and built with R5_CORE=<core>
@@ -116,7 +131,16 @@ function(add_r5_firmware core)
     set(tgt uscope_firmware_r5_${core})
     set(script ${R5_LINKER_DIR}/r5_${core}.ld)
 
-    add_executable(${tgt} src/main.c)
+    add_executable(${tgt}
+        src/main.cpp
+        src/core/event_loop.cpp
+        # Per-core: the IPI channel and GIC routing depend on R5_CORE
+        src/hal/gic.c
+        src/hal/ipi.c
+        src/hal/shm.c
+    )
+    target_include_directories(${tgt} PRIVATE src/core src/hal)
+    target_compile_options(${tgt} PRIVATE -Wall -Wextra)
     target_compile_definitions(${tgt} PRIVATE R5_CORE=${core})
     target_link_libraries(${tgt} PRIVATE r5_startup m)
     set_target_properties(${tgt} PROPERTIES
