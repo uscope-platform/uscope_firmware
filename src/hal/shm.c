@@ -64,8 +64,8 @@ int shm_mailbox_check(void)
 
 int shm_init(uintptr_t base, size_t size)
 {
-    /* MPU region: power of two, >= 32 bytes, aligned to its size */
-    if (size < 32U || (size & (size - 1U)) != 0U || (base & (size - 1U)) != 0U)
+    /* MPU region: power of two, aligned to its size; room for the log area */
+    if (size < SHM_MIN_SIZE || (size & (size - 1U)) != 0U || (base & (size - 1U)) != 0U)
         return -1;
     if (base < SHM_MIN_ADDR || base > SHM_END_ADDR - size)
         return -1;
@@ -91,6 +91,7 @@ int shm_init(uintptr_t base, size_t size)
 
     shm_window = (volatile uint8_t *)base;
     shm_window_size = size;
+    shm_log_attach(shm_window, size);
     return 0;
 }
 
@@ -104,9 +105,16 @@ size_t shm_size(void)
     return shm_window_size;
 }
 
+size_t shm_app_size(void)
+{
+    return shm_window ? shm_window_size - SHM_LOG_SIZE : 0U;
+}
+
 volatile void *shm_at(size_t offset, size_t len)
 {
-    if (!shm_window || offset > shm_window_size || len > shm_window_size - offset)
+    size_t app = shm_app_size();
+
+    if (!shm_window || offset > app || len > app - offset)
         return NULL;
     return shm_window + offset;
 }

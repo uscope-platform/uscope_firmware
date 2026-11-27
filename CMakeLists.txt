@@ -63,11 +63,15 @@ target_compile_options(r5_startup PUBLIC
 )
 
 # C library and C++ runtime support: no allocation at run time
-# (src/runtime/no_alloc.c)
+# (src/runtime/no_alloc.c), system calls for a firmware without files, with
+# stdout/stderr going to the log area of the shared memory window
+# (src/runtime/syscalls.c)
 add_library(r5_runtime OBJECT
     src/runtime/no_alloc.c
     src/runtime/no_alloc_new.cpp
+    src/runtime/syscalls.c
 )
+target_include_directories(r5_runtime PRIVATE src/hal)
 target_compile_options(r5_runtime PRIVATE
     -ffunction-sections -fdata-sections -Wall -Wextra
 )
@@ -165,6 +169,7 @@ function(add_r5_firmware core)
         src/hal/gic.c
         src/hal/ipi.c
         src/hal/shm.c
+        src/hal/shm_log.c
     )
     target_include_directories(${tgt} PRIVATE src/core src/hal)
     target_compile_options(${tgt} PRIVATE -Wall -Wextra)

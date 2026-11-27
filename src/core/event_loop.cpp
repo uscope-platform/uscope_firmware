@@ -55,7 +55,7 @@ void EventLoop::handle_doorbell()
     switch (shm_mailbox_check()) {
     case 1:     // Linux announced a new window
         if (window_handler_)
-            window_handler_(shm_base(), shm_size(), window_ctx_);
+            window_handler_(shm_base(), shm_app_size(), window_ctx_);
         return;
     case -1:    // announced a window we cannot map: no request either
         return;
@@ -65,7 +65,7 @@ void EventLoop::handle_doorbell()
 
     // No usable window yet (Linux rang before announcing one): nothing to
     // read the request from, but still answer so Linux does not wait
-    if (request_call_ && shm_base() && shm_size() >= min_window_size)
+    if (request_call_ && shm_base() && shm_app_size() >= max_request_size)
         request_call_(request_handler_, shm_base(), request_ctx_);
 
     ipi_notify_linux();     // orders the answer before the doorbell

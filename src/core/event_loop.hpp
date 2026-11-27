@@ -16,10 +16,11 @@
 //         loop.run();
 //     }
 //
-// A request handler gets the start of the shared memory window as the
-// message type it declares; the loop only calls it once a window is mapped,
-// and checks at compile time that the type fits in the smallest window. Linux
-// is answered with a doorbell when the handler returns.
+// A request handler gets the start of the shared memory window's application
+// area as the message type it declares; the loop only calls it once a window
+// is mapped, and checks at compile time that the type fits in the smallest
+// application area. Linux is answered with a doorbell when the handler
+// returns.
 //
 // Callbacks are plain function pointers with a context pointer for the
 // application's state: no heap. They run in the loop, not in interrupt
@@ -30,15 +31,19 @@
 
 #include <cstddef>
 
+#include "shm.h"
+
 namespace uscope {
 
 class EventLoop {
 public:
-    // Smallest window ucube_lkm allocates (shm_size: one page to 1 MiB)
-    static constexpr std::size_t min_window_size = 4096;
+    // Largest request type: the application area of the smallest window
+    // (SHM_MIN_SIZE, 16 KiB, minus the 8 KiB log area)
+    static constexpr std::size_t max_request_size = SHM_MIN_SIZE - SHM_LOG_SIZE;
 
     // A new shared memory window was mapped: at boot, and again after a
-    // ucube_lkm reload, which allocates a new one.
+    // ucube_lkm reload, which allocates a new one. `window` and `size` are
+    // its application area.
     using WindowHandler = void (*)(volatile void *window, std::size_t size, void *ctx);
 
     EventLoop() = default;
@@ -46,11 +51,12 @@ public:
     EventLoop &operator=(const EventLoop &) = delete;
 
     // A request from Linux: it rang and left a Msg at the start of the shared
-    // memory window. Register before run(); a later call replaces the handler.
+    // memory window's application area. Register before run(); a later call
+    // replaces the handler.
     template <typename Msg>
     void on_request(void (*handler)(volatile Msg &msg, void *ctx), void *ctx = nullptr)
     {
-        static_assert(sizeof(Msg) <= min_window_size,
+        static_assert(sizeof(Msg) <= max_request_size,
                       "the request type does not fit in the smallest shared memory window");
         request_call_ = &call_request<Msg>;
         request_handler_ = reinterpret_cast<void (*)()>(handler);
