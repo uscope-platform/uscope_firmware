@@ -87,6 +87,8 @@ cmake --build --preset r5 --target docs     # -> build/docs/index.html
   interrupt setup, the doorbell and the shared memory handshake with Linux
 - `src/hal/`: register-level drivers (C): GIC, IPI doorbell, shared memory
   window and mailbox
+- `src/runtime/`: C library and C++ runtime support. No allocation at run
+  time: allocating code fails to link, and there is no heap
 - `src/init/`: CPU startup, vectors, MPU and cache code, from the Xilinx
   standalone BSP (MIT), configured by hand through `r5_config.h`
 - `Includes/`: headers for the above, plus `r5_config.h`, the hand-written
@@ -94,4 +96,7 @@ cmake --build --preset r5 --target docs     # -> build/docs/index.html
 - `linker/`: linker scripts. `r5_0.ld`/`r5_1.ld` hold each core's memory
   map (its own TCM: code in ATCM, data/stacks in BTCM), and both include
   `r5_sections.ld`, the shared section layout
+- `third_party/`: vendored code, unmodified, each with its license and
+  provenance. `printf/` is eyalroz/printf v6.4.0 (MIT), behind the standard
+  `printf` family in `src/runtime/stdio.c`
 - `cmake/toolchain-r5.cmake`: cross toolchain definition

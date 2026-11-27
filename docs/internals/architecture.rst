@@ -86,6 +86,9 @@ Source layout
        interrupt controller (``gic``), the core's IPI channel (``ipi``) and
        the shared memory window and its mailbox (``shm``)
        (:doc:`interrupts`, :doc:`shared_memory`).
+   * - ``src/runtime/``
+     - C library and C++ runtime support: no allocation at run time
+       (:doc:`runtime`).
    * - ``src/init/``
      - CPU startup, exception vectors, MPU and cache code, taken from AMD's
        standalone BSP (:doc:`startup`).
@@ -95,6 +98,9 @@ Source layout
    * - ``linker/``
      - The linker scripts: one memory map per core, one shared section
        layout (:doc:`memory`).
+   * - ``third_party/``
+     - Vendored code, unmodified, each with its license and provenance:
+       ``printf`` (:doc:`runtime`).
    * - ``cmake/toolchain-r5.cmake``
      - The cross toolchain definition (:doc:`build`).
    * - ``docs/``

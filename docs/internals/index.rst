@@ -12,6 +12,7 @@ skeleton without any application, and the exact values move as code is added.
 
    architecture
    build
+   runtime
    startup
    memory
    interrupts

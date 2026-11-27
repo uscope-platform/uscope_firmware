@@ -18,23 +18,25 @@ API
    set up by :cpp:func:`run`, so a loop object at namespace scope is fine too,
    whatever the order of static initialisation.
 
-   .. cpp:member:: static constexpr std::size_t min_window_size = 4096
+   .. cpp:member:: static constexpr std::size_t max_request_size = 8192
 
-      The smallest window ``ucube_lkm`` allocates (``shm_size`` ranges from
-      one page to 1 MiB). Request types are checked against it.
+      The largest request type: the application area of the smallest window.
+      Defined as ``SHM_MIN_SIZE - SHM_LOG_SIZE``, 16 KiB minus the 8 KiB log
+      area (see :doc:`shared_memory`).
 
    .. cpp:type:: WindowHandler = void (*)(volatile void *window, std::size_t size, void *ctx)
 
       Called when a new shared memory window has been mapped: at boot, and
       again after the kernel module is reloaded and allocates a new one.
+      ``window`` and ``size`` describe its application area.
 
    .. cpp:function:: template<typename Msg> void on_request(void (*handler)(volatile Msg &msg, void *ctx), void *ctx = nullptr)
 
       Registers the request handler. A request is a doorbell from Linux that
-      is not a window announcement; the handler gets the start of the shared
-      memory window as a ``volatile Msg &``. ``Msg`` is deduced from the
-      handler, and a ``static_assert`` fails the build if
-      ``sizeof(Msg) > min_window_size``.
+      is not a window announcement; the handler gets the start of the
+      window's application area as a ``volatile Msg &``. ``Msg`` is deduced
+      from the handler, and a ``static_assert`` fails the build if
+      ``sizeof(Msg) > max_request_size``.
 
       A later call replaces the handler.
 
@@ -137,7 +139,7 @@ post it, then ``sev``.
    switch (shm_mailbox_check()) {
    case 1:     // Linux announced a new window
        if (window_handler_)
-           window_handler_(shm_base(), shm_size(), window_ctx_);
+           window_handler_(shm_base(), shm_app_size(), window_ctx_);
        return;
    case -1:    // announced a window we cannot map: no request either
        return;
@@ -145,7 +147,7 @@ post it, then ``sev``.
        break;
    }
 
-   if (request_call_ && shm_base() && shm_size() >= min_window_size)
+   if (request_call_ && shm_base() && shm_app_size() >= max_request_size)
        request_call_(request_handler_, shm_base(), request_ctx_);
 
    ipi_notify_linux();

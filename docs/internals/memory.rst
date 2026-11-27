@@ -113,9 +113,6 @@ Section placement
    * - ``.sbss``, ``.bss``
      - DATA
      - Zero-initialised variables, ``NOLOAD``, cleared by ``xil-crt0.S``.
-   * - ``.heap``
-     - DATA
-     - ``_HEAP_SIZE`` bytes (8 KiB), ``NOLOAD``.
    * - ``.stack``
      - DATA
      - All six mode stacks, ``NOLOAD``.
@@ -130,40 +127,38 @@ The resulting map of the skeleton's R5_0 image:
 
 .. code-block:: text
 
-   ATCM  0x00000  .vectors      0x76c   vector table, _boot (0x3c), Init_MPU
-         0x00770  .bootdata     0x180
-         0x008f0  .text         0xc84   _startup, __cpu_init, main, ...
-         0x01574  .note.gnu.build-id
-         0x01598  .init, .fini
-         0x015b0  .rodata       0x380
-         0x01930  .eh_frame, .init_array, .fini_array
-         ...      free (about 57 KiB)
+   ATCM  0x00000  .vectors      0x408   vector table, _boot (0x3c), Init_MPU
+         0x00408  .bootdata     0x180
+         0x00588  .text         0xa1c   _startup, __cpu_init, main, ...
+         0x00fa4  .note.gnu.build-id
+         0x00fc8  .init, .fini
+         0x00fe0  .rodata       0x380
+         0x01360  .eh_frame, .init_array, .fini_array
+         ...      free (about 59 KiB)
 
    BTCM  0x20000  .data         0x040
-         0x20040  .bss          0x9a4   (2 KiB of it is the GIC handler table)
-         0x209f0  .heap         8 KiB   _heap_start = end
-         0x229f0  .stack                _stack_end
-         0x249f0                        __stack             (System, 8 KiB)
-         0x24df0                        __irq_stack         (1 KiB)
-         0x255f0                        __supervisor_stack  (2 KiB)
-         0x259f0                        __abort_stack       (1 KiB)
-         0x25df0                        __fiq_stack         (1 KiB)
-         0x261f0                        __undef_stack       (1 KiB)
-         ...      free (about 39 KiB)
+         0x20040  .bss          0x9ac   (2 KiB of it is the GIC handler table)
+         0x209f0  .stack                _stack_end
+         0x229f0                        __stack             (System, 8 KiB)
+         0x22df0                        __irq_stack         (1 KiB)
+         0x235f0                        __supervisor_stack  (2 KiB)
+         0x239f0                        __abort_stack       (1 KiB)
+         0x23df0                        __fiq_stack         (1 KiB)
+         0x241f0                        __undef_stack       (1 KiB)
+         ...      free (about 47 KiB)
          0x2fff4  .shm_mailbox  12 bytes
 
 Each ``__*_stack`` symbol is the *top* of its stack; stacks grow down towards
 the previous symbol.
 
-Stack and heap sizes
-~~~~~~~~~~~~~~~~~~~~
+Stack sizes
+~~~~~~~~~~~
 
 The sizes are linker symbols with defaults:
 
 .. code-block:: text
 
    _STACK_SIZE            = DEFINED(_STACK_SIZE)            ? _STACK_SIZE            : 0x2000;
-   _HEAP_SIZE             = DEFINED(_HEAP_SIZE)             ? _HEAP_SIZE             : 0x2000;
    _ABORT_STACK_SIZE      = ... 1024;
    _SUPERVISOR_STACK_SIZE = ... 2048;
    _IRQ_STACK_SIZE        = ... 1024;
@@ -173,10 +168,8 @@ The sizes are linker symbols with defaults:
 so any of them can be overridden at link time, e.g.
 ``-Wl,--defsym=_STACK_SIZE=0x4000``.
 
-The heap starts at ``end`` (``= _heap_start``), which is where newlib's
-``_sbrk`` from libnosys starts handing out memory. That ``_sbrk`` has no upper
-bound: allocating more than ``_HEAP_SIZE`` runs into the System stack without
-any error (see :doc:`limitations`).
+There is no heap: the firmware does not allocate memory at run time (see
+:doc:`runtime`).
 
 Program headers
 ~~~~~~~~~~~~~~~
@@ -186,12 +179,12 @@ The linker emits three ``LOAD`` segments, which is what remoteproc acts on:
 .. code-block:: text
 
    Type  Offset    VirtAddr    FileSiz  MemSiz   Flg
-   LOAD  0x001000  0x00000000  0x0193c  0x0193c  RWE    ATCM: code and constants
-   LOAD  0x003000  0x00020000  0x00040  0x061f0  RW     BTCM: .data + .bss, heap, stacks
+   LOAD  0x001000  0x00000000  0x0136c  0x0136c  RWE    ATCM: code and constants
+   LOAD  0x003000  0x00020000  0x00040  0x041f0  RW     BTCM: .data + .bss, stacks
    LOAD  0x000ff4  0x0002fff4  0x00000  0x0000c  RW     the mailbox
 
 remoteproc copies each segment's file contents to its address and zeroes the
-rest of its memory size. So ``.bss``, the heap, the stacks and the mailbox are
+rest of its memory size. So ``.bss``, the stacks and the mailbox are
 zeroed at load, before the core starts. The firmware does not rely on that:
 ``xil-crt0.S`` clears ``.bss`` itself, and the mailbox is initialised
 explicitly.

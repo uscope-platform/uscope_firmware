@@ -21,16 +21,18 @@ Faults stop the core silently
    fault record written to the mailbox or the window, followed by a doorbell,
    would make faults visible.
 
-Unbounded heap
-   newlib's ``_sbrk`` from libnosys hands out memory from ``end`` without an
-   upper limit: allocating more than ``_HEAP_SIZE`` (8 KiB) silently
-   overwrites the System stack. Nothing in the firmware allocates; an
-   ``_sbrk`` that stops at ``_heap_end`` should come with the first real
-   system calls.
+Parsing floating point stops the core
+   ``strtod``, ``atof`` and ``scanf("%f")`` use newlib's number conversion,
+   which needs the allocator; it always fails, and they end in ``abort()``
+   (see :doc:`runtime`). Formatting floating point with ``printf`` works.
 
-Stub system calls
-   ``_write``, ``_read``, ``_close``, ``_lseek`` are libnosys stubs that fail.
-   ``printf`` and friends link but print nothing.
+No time source
+   ``time()``, ``clock()`` and ``gettimeofday()`` fail: their system calls
+   are still libnosys stubs, waiting for a timebase.
+
+Logging from the background only
+   The log area has a single writer and no locking. ``printf`` and friends
+   must not be called from interrupt handlers (see :doc:`runtime`).
 
 No feedback on a refused window
    If the firmware refuses an announced window, Linux is not told. With the
@@ -80,6 +82,11 @@ The firmware leaves the RPU control registers alone
    ``PROCESSOR_ACCESS_VALUE = 0``: Linux and the platform management firmware
    configure the RPU, the vectors and the cores' power, and the firmware
    leaves that to them (see :doc:`startup`).
+
+No allocation at run time
+   Every object has a place fixed at link time; there is no heap. Memory use
+   is known from the map file, nothing fragments or runs out at run time,
+   and allocating code does not link (see :doc:`runtime`).
 
 C for the drivers, C++ for the rest
    The drivers are thin register code, easiest to read in C next to the

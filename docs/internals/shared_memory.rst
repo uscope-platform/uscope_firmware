@@ -18,7 +18,7 @@ with ``dma_alloc_coherent()``, from the kernel's contiguous memory pool (CMA),
 after setting a 32-bit DMA mask.
 
 * **Size**: the ``shm_size`` module parameter, default 1 MiB, the same for
-  both cores. It must be a power of two between one page (4 KiB) and 1 MiB.
+  both cores. It must be a power of two between 16 KiB and 1 MiB.
   Any other value is rounded up to a power of two, clamped to that range, and
   reported with a warning. ``shm_size=0`` disables the windows.
 * **Publication**: the physical address and size of each window appear in
@@ -91,9 +91,76 @@ Ordering is what remains:
 * the userspace side uses a full barrier (``__sync_synchronize()``) after
   writing a request and after receiving the doorbell.
 
-``shm_base()``, ``shm_size()`` and ``shm_at(offset, len)`` (a bounds-checked
-pointer into the window) give access to it; the event loop hands the window
-to request handlers directly (see :doc:`event_loop`).
+``shm_base()``, ``shm_app_size()`` and ``shm_at(offset, len)`` (a
+bounds-checked pointer into the application area) give access to it; the event
+loop hands the application area to request handlers directly (see
+:doc:`event_loop`).
+
+Layout
+~~~~~~
+
+.. code-block:: text
+
+   0                         size - 8 KiB                        size
+   | application area        | log area                             |
+   |   requests and answers  |   struct shm_log + ring buffer       |
+
+* The **application area** belongs to the application's protocol: requests,
+  answers, state. It is at least 8 KiB, since windows are at least 16 KiB
+  (``SHM_MIN_SIZE``, matching the module's minimum ``shm_size``).
+* The **log area**, the last 8 KiB, receives everything the firmware writes
+  to stdout and stderr (see :doc:`runtime`).
+
+Userspace maps the whole window, so nothing stops it from writing into the
+log area; protocols must keep to the application area.
+
+The log area
+~~~~~~~~~~~~
+
+A ring buffer with one writer, the firmware, and any number of readers on the
+Linux side. A 16-byte header, then 8176 bytes of data:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 12 15 73
+
+   * - Offset
+     - Field
+     - Meaning
+   * - ``+0``
+     - ``magic``
+     - ``0x474F4C55`` (``"ULOG"``) once the header is valid.
+   * - ``+4``
+     - ``size``
+     - bytes of data: 8176.
+   * - ``+8``
+     - ``head``
+     - bytes ever written, modulo ``size << 19``.
+   * - ``+12``
+     - ``lost``
+     - bytes written before any window existed, which had nowhere to go.
+   * - ``+16``
+     - ``data[]``
+     - the ring: byte *n* of the output is at ``data[n % size]``.
+
+``head`` wraps at ``size << 19`` (4 286 578 688), the largest multiple of the
+ring size that a 32-bit counter can hold, so the position in the ring stays
+continuous when it wraps.
+
+The firmware (``shm_log_write()``, ``src/hal/shm_log.c``):
+
+#. copies the bytes into ``data[]`` from ``head % size`` on, wrapping around;
+   a write longer than the ring keeps only its last 8176 bytes;
+#. executes a ``dmb``, so the bytes are in memory before the next step;
+#. stores the new ``head``.
+
+When a window is mapped, ``shm_log_attach()`` clears ``magic``, fills in the
+header with ``head = 0``, then writes ``magic`` last. A new window (after a
+module reload) therefore starts a new, empty log.
+
+A reader keeps its own position, ``tail``. ``(head - tail) mod (size << 19)``
+bytes are new; if that is more than ``size``, the oldest ones were overwritten
+before it got to them (see :doc:`../usage/output`).
 
 The mailbox
 -----------

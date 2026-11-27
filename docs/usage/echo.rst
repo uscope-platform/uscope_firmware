@@ -65,7 +65,8 @@ That is the whole application. The points that matter:
   a ``volatile Echo &``. There is no pointer, cast or size check in the
   handler: the loop only calls it once a window is mapped, and a
   ``static_assert`` rejects, at compile time, a request type that would not fit
-  in the smallest window the kernel module allocates (4 KiB).
+  in the smallest application area: 8 KiB, since windows are at least
+  16 KiB and the firmware keeps its log in the last 8.
 * **``volatile``.** The window is memory Linux writes behind the compiler's
   back. Every access must really happen, in program order, so the reference is
   ``volatile``.

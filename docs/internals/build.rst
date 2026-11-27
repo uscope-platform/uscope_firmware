@@ -43,26 +43,68 @@ That catches a build directory that was configured with the host compiler
 earlier, which CMake would otherwise keep using from its cache, and an IDE
 that forces its own compiler.
 
-The default build type is ``Release`` (``-O3 -DNDEBUG``), so a plain configure
-builds the same image as the presets.
+The default build type is ``MinSizeRel`` (``-Os -DNDEBUG``), so a plain
+configure builds the same image as the presets. Code has 64 KiB of ATCM, and
+size matters more than the last few percent of speed: compiled code is about a
+third smaller at ``-Os`` than at ``-O3``. A function that needs speed can ask
+for it with ``__attribute__((optimize("O2")))``.
 
 CPU flags
 ---------
 
 .. code-block:: text
 
-   -mcpu=cortex-r5 -marm -mfpu=vfpv3-d16 -mfloat-abi=hard
+   C, C++:    -mcpu=cortex-r5 -mfpu=vfpv3-d16 -mfloat-abi=hard -mthumb
+   assembly:  -mcpu=cortex-r5 -mfpu=vfpv3-d16 -mfloat-abi=hard -marm
 
 * ``-mcpu=cortex-r5``: ARMv7-R, the Cortex-R5 pipeline.
-* ``-marm``: ARM (32-bit) instructions rather than Thumb-2. The startup code
-  is written in ARM state.
 * ``-mfpu=vfpv3-d16``: the R5F's floating point unit, VFPv3 with 16
   double-precision registers.
 * ``-mfloat-abi=hard``: floating point arguments are passed in FPU registers.
+* ``-mthumb`` for C and C++: **Thumb-2** instructions, a mix of 16- and
+  32-bit encodings. Compiled code is about a third smaller than ARM code, at
+  nearly the same speed on the R5; a few constructs (conditional execution
+  outside ``IT`` blocks, register-shifted operands) take an extra instruction.
+  A function can be built as ARM with ``__attribute__((target("arm")))``.
+* ``-marm`` for assembly: the startup code, the vector table and the exception
+  entry code are ARM, and must be: the core takes exceptions in ARM state
+  (``SCTLR.TE = 0``), so the vector table and the code it jumps to are ARM
+  instructions.
 
-The flags are in ``CMAKE_<LANG>_FLAGS_INIT`` for C, C++ and assembly, so they
-reach CMake's own compiler checks, the choice of library variant (below) and
-the link.
+Calls between the two states need no care: the linker turns a ``bl`` from ARM
+code into Thumb code into a ``blx``, which switches state, and function
+pointers to Thumb code have bit 0 set, which an indirect call (``blx rN``)
+honours. In the image, every call from the assembly into C (``Init_MPU``,
+``__libc_init_array``, ``main``, ``IRQInterrupt``, the abort handlers) is a
+``blx``, and every vector points at an ARM handler.
+
+Together, ``-Os`` and Thumb-2 make compiled code about half the size of
+``-O3`` ARM code. Measured on the firmware's own C and C++ files:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Flags
+     - Code (bytes)
+     - vs ``-O3``, ARM
+   * - ``-O3``, ARM
+     - 9056
+     - (reference)
+   * - ``-O2``, ARM
+     - 6828
+     - −25%
+   * - ``-Os``, ARM
+     - 5948
+     - −34%
+   * - ``-O2``, Thumb-2
+     - 5450
+     - −40%
+   * - ``-Os``, Thumb-2
+     - 4420
+     - −51%
+
+The flags are in ``CMAKE_<LANG>_FLAGS_INIT``, so they reach CMake's own
+compiler checks, the choice of library variant (below) and the link.
 
 The C library
 -------------
@@ -75,7 +117,7 @@ compiler flags. At configure time CMake asks which:
 
 .. code-block:: console
 
-   $ arm-none-eabi-gcc -mcpu=cortex-r5 -marm -mfpu=vfpv3-d16 -mfloat-abi=hard \
+   $ arm-none-eabi-gcc -mcpu=cortex-r5 -mfpu=vfpv3-d16 -mfloat-abi=hard -mthumb \
          -print-multi-directory
    thumb/v7+fp/hard
 
@@ -103,15 +145,14 @@ System calls
 ~~~~~~~~~~~~
 
 newlib needs a handful of system calls (``_write``, ``_read``, ``_sbrk``,
-``_close``...) that a bare-metal program has to supply.
-``--specs=nosys.specs`` links ``libnosys``, which provides stubs that fail.
-The linker then warns, on every link, that ``_close``, ``_lseek``, ``_read``
-and ``_write`` are "not implemented and will always fail": those come from
-the stubs and are harmless until something calls them.
+``_close``...) that a bare-metal program has to supply. ``src/runtime``
+provides them (see :doc:`runtime`). ``--specs=nosys.specs`` links
+``libnosys`` for the ones not provided yet (``_gettimeofday``, ``_times``):
+its stubs fail, and the linker warns that they are "not implemented and will
+always fail" if anything uses them.
 
-``_sbrk``, which ``malloc`` uses, is the exception: libnosys's version works.
-It grows the heap from the linker symbol ``end`` (see :doc:`memory`) without
-any upper limit.
+``_sbrk`` and the allocator are replaced: the firmware does not allocate at
+run time, and ``src/runtime`` makes sure of it (see :doc:`runtime`).
 
 Start files
 ~~~~~~~~~~~
@@ -170,6 +211,13 @@ Targets
    * - ``r5_startup``
      - An ``OBJECT`` library with ``src/init``: compiled once, linked into
        both images. It does not depend on the core.
+   * - ``r5_printf``
+     - An ``OBJECT`` library with the vendored ``printf``
+       (``third_party/printf``), configured by ``src/runtime/printf_config.h``
+       (:doc:`runtime`).
+   * - ``r5_runtime``
+     - An ``OBJECT`` library with ``src/runtime``, the C library and C++
+       runtime support (:doc:`runtime`). Also shared by both images.
    * - ``uscope_firmware_r5_0``, ``uscope_firmware_r5_1``
      - One executable per core, made by ``add_r5_firmware(<core>)``. Each
        compiles ``src/main.cpp``, ``src/core`` and ``src/hal`` with
@@ -186,6 +234,8 @@ Every executable is linked with:
   ``-Wl,--gc-sections`` at link time, which drop unused functions and data;
 * ``-Wl,-Map=...``, a map file next to the ELF;
 * ``-lm``;
+* ``-Wl,--wrap=<name>`` for every allocation function, which makes
+  allocating code fail to link (:doc:`runtime`);
 * the linker scripts as ``LINK_DEPENDS``, so editing them relinks.
 
 A post-build step prints the image size:
@@ -193,13 +243,13 @@ A post-build step prints the image size:
 .. code-block:: text
 
       text    data     bss     dec     hex filename
-      6064     456   25020   31540    7b34 uscope_firmware_r5_0.elf
+      4580     456   16828   21864    5568 uscope_firmware_r5_0.elf
 
 Presets
 -------
 
 ``CMakePresets.json`` has two configure and build presets, both with Ninja and
-``Release``:
+``MinSizeRel``:
 
 * ``r5``: full newlib, build directory ``build/``;
 * ``r5-nano``: newlib-nano, build directory ``build-nano/``.

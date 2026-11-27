@@ -6,10 +6,12 @@ An application is a set of callbacks registered with the
 it sets up the interrupts and the doorbell, gets the shared memory window from
 Linux, and calls the application when Linux sends a request.
 
-The example below walks through a complete round trip, from the firmware
-handler to the Linux program that drives it.
+The echo example walks through a complete round trip, from the firmware
+handler to the Linux program that drives it; the next page shows how to read
+what the firmware prints.
 
 .. toctree::
    :maxdepth: 2
 
    echo
+   output
