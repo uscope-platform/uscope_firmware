@@ -62,6 +62,29 @@ target_compile_options(r5_startup PUBLIC
     $<$<COMPILE_LANGUAGE:C>:-Wall>
 )
 
+# C library and C++ runtime support: no allocation at run time
+# (src/runtime/no_alloc.c)
+add_library(r5_runtime OBJECT
+    src/runtime/no_alloc.c
+    src/runtime/no_alloc_new.cpp
+)
+target_compile_options(r5_runtime PRIVATE
+    -ffunction-sections -fdata-sections -Wall -Wextra
+)
+
+# Allocation functions wrapped to __wrap_<name>, which does not exist: a call
+# from firmware code fails the link, naming the caller. The operator new names
+# are the ARM EABI manglings (std::size_t is unsigned int, "j"): new, new[],
+# each also with std::nothrow, std::align_val_t, and both.
+set(R5_NO_ALLOC_SYMBOLS
+    malloc calloc realloc memalign aligned_alloc posix_memalign
+    _Znwj _Znaj
+    _ZnwjRKSt9nothrow_t _ZnajRKSt9nothrow_t
+    _ZnwjSt11align_val_t _ZnajSt11align_val_t
+    _ZnwjSt11align_val_tRKSt9nothrow_t _ZnajSt11align_val_tRKSt9nothrow_t
+)
+list(TRANSFORM R5_NO_ALLOC_SYMBOLS PREPEND "-Wl,--wrap=" OUTPUT_VARIABLE R5_NO_ALLOC_LINK_OPTIONS)
+
 # C library: newlib from the toolchain's own sysroot, picked by multilib to
 # match the CPU flags. boot.S/xil-crt0.S are the startup code, so newlib's
 # crt0 is left out (-nostartfiles), but crti/crtbegin/crtend/crtn are still
@@ -146,7 +169,7 @@ function(add_r5_firmware core)
     target_include_directories(${tgt} PRIVATE src/core src/hal)
     target_compile_options(${tgt} PRIVATE -Wall -Wextra)
     target_compile_definitions(${tgt} PRIVATE R5_CORE=${core})
-    target_link_libraries(${tgt} PRIVATE r5_startup m)
+    target_link_libraries(${tgt} PRIVATE r5_startup r5_runtime m)
     set_target_properties(${tgt} PROPERTIES
         SUFFIX .elf
         LINK_DEPENDS "${script};${R5_LINKER_DIR}/r5_sections.ld"
@@ -159,6 +182,7 @@ function(add_r5_firmware core)
         --specs=nosys.specs
         -Wl,--gc-sections
         -Wl,-Map=$<TARGET_FILE_DIR:${tgt}>/${tgt}.map
+        ${R5_NO_ALLOC_LINK_OPTIONS}
     )
     add_custom_command(TARGET ${tgt} POST_BUILD
         COMMAND ${CMAKE_SIZE} $<TARGET_FILE:${tgt}>

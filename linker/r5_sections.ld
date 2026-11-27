@@ -7,14 +7,16 @@
  *
  * The including script defines three memory regions:
  *   REGION_CODE     vectors, boot code, text, read-only data (ATCM)
- *   REGION_DATA     data, bss, heap and all stacks           (BTCM)
+ *   REGION_DATA     data, bss and all stacks                 (BTCM)
  *   REGION_MAILBOX  shared memory mailbox for Linux          (end of BTCM)
  * Everything is loaded in place by remoteproc, so there is no load/run
  * address split and nothing is copied at startup.
+ *
+ * There is no heap: the firmware does not allocate at run time
+ * (src/runtime/no_alloc.c).
  */
 
 _STACK_SIZE            = DEFINED(_STACK_SIZE)            ? _STACK_SIZE            : 0x2000;
-_HEAP_SIZE             = DEFINED(_HEAP_SIZE)             ? _HEAP_SIZE             : 0x2000;
 _ABORT_STACK_SIZE      = DEFINED(_ABORT_STACK_SIZE)      ? _ABORT_STACK_SIZE      : 1024;
 _SUPERVISOR_STACK_SIZE = DEFINED(_SUPERVISOR_STACK_SIZE) ? _SUPERVISOR_STACK_SIZE : 2048;
 _IRQ_STACK_SIZE        = DEFINED(_IRQ_STACK_SIZE)        ? _IRQ_STACK_SIZE        : 1024;
@@ -143,16 +145,6 @@ SECTIONS
         *(COMMON)
         . = ALIGN(4);
         __bss_end__ = .;
-    } > REGION_DATA
-
-    /* newlib's _sbrk (libnosys) grows the heap upwards from `end` */
-    .heap (NOLOAD) : {
-        . = ALIGN(16);
-        _heap = .;
-        _heap_start = .;
-        end = .;
-        . += _HEAP_SIZE;
-        _heap_end = .;
     } > REGION_DATA
 
     /* Stacks grow down: each __*_stack symbol is the top of its stack */
