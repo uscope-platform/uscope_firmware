@@ -8,7 +8,13 @@
 MEMORY
 {
     ATCM (rwx) : ORIGIN = 0x00000000, LENGTH = 64K
-    BTCM (rw)  : ORIGIN = 0x00020000, LENGTH = 64K - 12
+    BTCM (rw)  : ORIGIN = 0x00020000, LENGTH = 64K - 12 - 32
+
+    /*
+     * 32 bytes below the mailbox: the crash record (src/runtime/panic.h),
+     * readable from Linux at 0xFFE2FFD4 after a panic.
+     */
+    CRASH (rw) : ORIGIN = 0x00020000 + 64K - 12 - 32, LENGTH = 32
 
     /*
      * Last 12 bytes of BTCM: shared memory mailbox, written by ucube_lkm
@@ -20,6 +26,7 @@ MEMORY
 
 REGION_ALIAS("REGION_CODE", ATCM);
 REGION_ALIAS("REGION_DATA", BTCM);
+REGION_ALIAS("REGION_CRASH", CRASH);
 REGION_ALIAS("REGION_MAILBOX", MAILBOX);
 
 INCLUDE r5_sections.ld

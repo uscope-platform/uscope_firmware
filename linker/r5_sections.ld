@@ -8,6 +8,7 @@
  * The including script defines three memory regions:
  *   REGION_CODE     vectors, boot code, text, read-only data (ATCM)
  *   REGION_DATA     all stacks (first), data, bss            (BTCM)
+ *   REGION_CRASH    crash record, read by Linux after a panic (end of BTCM)
  *   REGION_MAILBOX  shared memory mailbox for Linux          (end of BTCM)
  * Everything is loaded in place by remoteproc, so there is no load/run
  * address split and nothing is copied at startup.
@@ -124,9 +125,9 @@ SECTIONS
      * it calls) lowest: its bottom, _stack_end, is the start of BTCM. Below it
      * is the unmapped hole between ATCM and BTCM (0x10000 - 0x1FFFF, see
      * Init_MPU()), so an overflowing System stack faults on its first write
-     * past the bottom, whatever the size of the frame, instead of overwriting
-     * memory. Nothing else of the firmware's sits below the stacks to be
-     * overwritten first.
+     * past the bottom, whatever the size of the frame, and panic() reports a
+     * stack overflow. Nothing else of the firmware's sits below the stacks to
+     * be overwritten first.
      */
     .stack (NOLOAD) : {
         _stack_end = .;
@@ -185,6 +186,17 @@ SECTIONS
         __bss_end__ = .;
     } > REGION_DATA
 
+    /* ---- REGION_CRASH ------------------------------------------------ */
+
+    /*
+     * Crash record (struct crash_record, src/runtime/panic.h), written by
+     * panic() and read by Linux through the core's global TCM address. Not
+     * loaded, not cleared by the startup code: panic_init() resets it.
+     */
+    .crash_record (NOLOAD) : {
+        KEEP (*(.crash_record))
+    } > REGION_CRASH
+
     /* ---- REGION_MAILBOX ---------------------------------------------- */
 
     /*
@@ -210,6 +222,10 @@ ASSERT(ADDR(.shm_mailbox) == 0x2FFF4 && SIZEOF(.shm_mailbox) == 12,
 /* The R5 takes exceptions at address 0 (LOVEC): nothing may come first */
 ASSERT(_vector_table == ORIGIN(REGION_CODE) && ORIGIN(REGION_CODE) == 0,
        "the vector table must be at address 0")
+
+/* Linux reads the crash record at BTCM offset 0xFFD4: keep both sides in step */
+ASSERT(ADDR(.crash_record) == 0x2FFD4 && SIZEOF(.crash_record) == 32,
+       "the crash record must be the 32 bytes below the mailbox (0x2FFD4)")
 
 /* The System stack must start at the bottom of BTCM: the unmapped hole below is its guard */
 ASSERT(_stack_end == ORIGIN(REGION_DATA),

@@ -8,18 +8,22 @@
  *     memory, not a stream.
  * Everything else answers as for a stream that is not a file.
  *
- * abort() and _exit() stop the core. Defining abort() here keeps newlib's
- * raise() and the _kill/_getpid stubs it needs out of the image.
+ * abort(), exit() and _exit() end in panic() (panic.c): the core stops and
+ * leaves a crash record and a log report. Defining abort() keeps newlib's
+ * raise() and the _kill/_getpid stubs it needs out of the image; defining
+ * exit() keeps out newlib's exit-time stdio cleanup.
  *
  * Not here yet: _gettimeofday and _times (time(), clock()) need a time
  * source; until then libnosys's stubs fail them.
  */
 
 #include <errno.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "panic.h"
 #include "shm.h"
 
 int _write(int fd, const void *buf, size_t len)
@@ -77,16 +81,19 @@ int _isatty(int fd)
     return 1;
 }
 
-/* Stop the core: nothing can be done from here. IRQs and FIQs masked. */
+/* The firmware has nowhere to exit to: stop, saying who asked */
 __attribute__((noreturn)) void _exit(int status)
 {
-    (void)status;
-    __asm__ volatile("cpsid if" ::: "memory");
-    for (;;)
-        __asm__ volatile("wfi");
+    panic_exit(status, (uintptr_t)__builtin_return_address(0));
+}
+
+/* No atexit handlers or stdio to flush: exit() is _exit() */
+__attribute__((noreturn)) void exit(int status)
+{
+    panic_exit(status, (uintptr_t)__builtin_return_address(0));
 }
 
 __attribute__((noreturn)) void abort(void)
 {
-    _exit(134);                 /* 128 + SIGABRT, as a shell would report it */
+    panic_from(PANIC_ABORT, (uintptr_t)__builtin_return_address(0), NULL);
 }

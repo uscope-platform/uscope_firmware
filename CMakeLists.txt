@@ -73,14 +73,18 @@ target_compile_options(r5_printf PRIVATE -ffunction-sections -fdata-sections)
 # C library and C++ runtime support: no allocation at run time
 # (src/runtime/no_alloc.c), system calls for a firmware without files, with
 # stdout/stderr going to the log area of the shared memory window
-# (src/runtime/syscalls.c), and the standard printf family (src/runtime/stdio.c)
+# (src/runtime/syscalls.c), the standard printf family (src/runtime/stdio.c),
+# and panic(), where every fatal error ends, with the stack guard
+# (src/runtime/panic.c)
 add_library(r5_runtime OBJECT
     src/runtime/no_alloc.c
     src/runtime/no_alloc_new.cpp
     src/runtime/syscalls.c
     src/runtime/stdio.c
+    src/runtime/panic.c
 )
-target_include_directories(r5_runtime PRIVATE src/hal)
+target_include_directories(r5_runtime PRIVATE src/hal Includes)
+target_compile_definitions(r5_runtime PRIVATE ARMR5)
 target_link_libraries(r5_runtime PRIVATE r5_printf)
 target_compile_options(r5_runtime PRIVATE
     -ffunction-sections -fdata-sections -Wall -Wextra
