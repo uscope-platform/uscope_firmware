@@ -7,7 +7,7 @@
  *
  * The including script defines three memory regions:
  *   REGION_CODE     vectors, boot code, text, read-only data (ATCM)
- *   REGION_DATA     data, bss and all stacks                 (BTCM)
+ *   REGION_DATA     all stacks (first), data, bss            (BTCM)
  *   REGION_MAILBOX  shared memory mailbox for Linux          (end of BTCM)
  * Everything is loaded in place by remoteproc, so there is no load/run
  * address split and nothing is copied at startup.
@@ -117,6 +117,44 @@ SECTIONS
 
     /* ---- REGION_DATA ------------------------------------------------- */
 
+    /*
+     * Stacks grow down: each __*_stack symbol is the top of its stack.
+     *
+     * They come first in BTCM, with the System stack (main() and everything
+     * it calls) lowest: its bottom, _stack_end, is the start of BTCM. Below it
+     * is the unmapped hole between ATCM and BTCM (0x10000 - 0x1FFFF, see
+     * Init_MPU()), so an overflowing System stack faults on its first write
+     * past the bottom, whatever the size of the frame, instead of overwriting
+     * memory. Nothing else of the firmware's sits below the stacks to be
+     * overwritten first.
+     */
+    .stack (NOLOAD) : {
+        _stack_end = .;
+        . += _STACK_SIZE;
+        . = ALIGN(16);
+        __stack = .;
+        _irq_stack_end = .;
+        . += _IRQ_STACK_SIZE;
+        . = ALIGN(16);
+        __irq_stack = .;
+        _supervisor_stack_end = .;
+        . += _SUPERVISOR_STACK_SIZE;
+        . = ALIGN(16);
+        __supervisor_stack = .;
+        _abort_stack_end = .;
+        . += _ABORT_STACK_SIZE;
+        . = ALIGN(16);
+        __abort_stack = .;
+        _fiq_stack_end = .;
+        . += _FIQ_STACK_SIZE;
+        . = ALIGN(16);
+        __fiq_stack = .;
+        _undef_stack_end = .;
+        . += _UNDEF_STACK_SIZE;
+        . = ALIGN(16);
+        __undef_stack = .;
+    } > REGION_DATA
+
     .data : {
         __data_start = .;
         *(.data)
@@ -147,35 +185,6 @@ SECTIONS
         __bss_end__ = .;
     } > REGION_DATA
 
-    /* Stacks grow down: each __*_stack symbol is the top of its stack */
-    .stack (NOLOAD) : {
-        . = ALIGN(16);
-        _stack_end = .;
-        . += _STACK_SIZE;
-        . = ALIGN(16);
-        __stack = .;
-        _irq_stack_end = .;
-        . += _IRQ_STACK_SIZE;
-        . = ALIGN(16);
-        __irq_stack = .;
-        _supervisor_stack_end = .;
-        . += _SUPERVISOR_STACK_SIZE;
-        . = ALIGN(16);
-        __supervisor_stack = .;
-        _abort_stack_end = .;
-        . += _ABORT_STACK_SIZE;
-        . = ALIGN(16);
-        __abort_stack = .;
-        _fiq_stack_end = .;
-        . += _FIQ_STACK_SIZE;
-        . = ALIGN(16);
-        __fiq_stack = .;
-        _undef_stack_end = .;
-        . += _UNDEF_STACK_SIZE;
-        . = ALIGN(16);
-        __undef_stack = .;
-    } > REGION_DATA
-
     /* ---- REGION_MAILBOX ---------------------------------------------- */
 
     /*
@@ -201,3 +210,7 @@ ASSERT(ADDR(.shm_mailbox) == 0x2FFF4 && SIZEOF(.shm_mailbox) == 12,
 /* The R5 takes exceptions at address 0 (LOVEC): nothing may come first */
 ASSERT(_vector_table == ORIGIN(REGION_CODE) && ORIGIN(REGION_CODE) == 0,
        "the vector table must be at address 0")
+
+/* The System stack must start at the bottom of BTCM: the unmapped hole below is its guard */
+ASSERT(_stack_end == ORIGIN(REGION_DATA),
+       "the System stack must be the first thing in BTCM")

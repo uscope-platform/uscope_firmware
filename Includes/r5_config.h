@@ -29,13 +29,9 @@
 #define PROCESSOR_ACCESS_VALUE  0
 
 /*
- * DDR as seen by the R5, used by Init_MPU() for its cacheable normal-memory
- * region (values from the Vitis-generated xmem_config.h). Leaving these
- * undefined maps only the TCM.
- * TODO: this covers all of Linux's DDR; narrow it to the R5's own region and
- * give the shared memory a non-cacheable region.
+ * No XPAR_PSU_R5_DDR_0_LOW_ADDR/HIGH_ADDR: DDR is deliberately not mapped by
+ * Init_MPU() (src/init/mpu_r5.c), except the shared memory window, added at
+ * run time, and a core's own carve-out, if its linker script defines one.
  */
-#define XPAR_PSU_R5_DDR_0_LOW_ADDR   0x00100000U
-#define XPAR_PSU_R5_DDR_0_HIGH_ADDR  0x7FFFFFFFU
 
 #endif /* R5_CONFIG_H */

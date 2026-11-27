@@ -130,6 +130,10 @@ static u32 DDRSizeIndex;
 #endif
 #endif
 
+/* uScope: a core's DDR carve-out, defined by its linker script if it has one */
+extern char __r5_ddr_start[] __attribute__((weak));
+extern char __r5_ddr_size[] __attribute__((weak));
+
 /************************** Function Prototypes ******************************/
 #if defined (__GNUC__)
 void Init_MPU(void) __attribute__((__section__(".boot")));
@@ -173,164 +177,81 @@ static inline void Update_MpuConfig_Array(u32 Addr, u32 RegSize, u32 RegNum,
 ******************************************************************************/
 void Init_MPU(void)
 {
-	u32 Addr;
-	u32 RegSize = 0U;
-	u32 Attrib;
-	u32 RegNum = 0;
-	u32 CreateTCMRegion = 0;
+	/*
+	 * uScope: map only what the firmware uses. The BSP's table mapped all of
+	 * DDR_LOW as normal read/write memory, plus OCM, QSPI, PCIe and CoreSight:
+	 * a runaway R5 (an overflowing stack, a wild pointer) could then corrupt
+	 * Linux's memory or the secure firmware in OCM. Everything not mapped here
+	 * faults (the background region is disabled, SCTLR.BR = 0), so such an
+	 * access becomes a data or prefetch abort, caught by panic().
+	 *
+	 * Higher region numbers win where regions overlap. Regions added later at
+	 * run time (the shared memory window) take the next free numbers.
+	 */
+	u32 RegNum = 0U;
 
 	Xil_DisableMPURegions();
 
-	Addr = 0x00000000U;
-#ifdef	XPAR_PSU_R5_DDR_0_LOW_ADDR
-	u32 i, Offset = 0;
-	u64 size;
-	/**< If the DDR is present, configure region as per DDR size */
-	size = (XPAR_PSU_R5_DDR_0_HIGH_ADDR - XPAR_PSU_R5_DDR_0_LOW_ADDR) + 1;
-	if (size < 0x80000000) {
-		/**< Lookup the size. */
-		for (i = 0; i < (sizeof (region_size) / sizeof (region_size[0])); i++) {
-			if (size <= region_size[i].size) {
-				RegSize = region_size[i].encoding;
+	/* The core's own TCM, exactly: ATCM (code) and BTCM (data, stacks). The
+	 * holes around them (0x10000-0x1FFFF, 0x30000-...) would reach DDR. */
+	Xil_SetAttribute(0x00000000U, REGION_64K, RegNum, NORM_NSHARED_WB_WA | PRIV_RW_USER_RW);
+	Update_MpuConfig_Array(0x00000000U, REGION_64K, RegNum, NORM_NSHARED_WB_WA | PRIV_RW_USER_RW);
+	RegNum++;
+	Xil_SetAttribute(0x00020000U, REGION_64K, RegNum,
+			 NORM_NSHARED_WB_WA | PRIV_RW_USER_RW | EXECUTE_NEVER);
+	Update_MpuConfig_Array(0x00020000U, REGION_64K, RegNum,
+			       NORM_NSHARED_WB_WA | PRIV_RW_USER_RW | EXECUTE_NEVER);
+	RegNum++;
 
-				/*
-				 * Check if DDR size is in power of 2
-				 * and it is mapped at 0x0 in HW design
-				 */
-				if ( XPAR_PSU_R5_DDR_0_LOW_ADDR != 0x100000) {
-					CreateTCMRegion = 1;
-					Addr = XPAR_PSU_R5_DDR_0_LOW_ADDR;
-					Offset = 0;
-				} else {
-					Offset = XPAR_PSU_R5_DDR_0_LOW_ADDR;
-				}
+	/* PL: LPD-PL (512 MB), FPD-PL HPM0 and HPM1 (256 MB each) */
+	Xil_SetAttribute(0x80000000U, REGION_1G, RegNum,
+			 STRONG_ORDERD_SHARED | PRIV_RW_USER_RW | EXECUTE_NEVER);
+	Update_MpuConfig_Array(0x80000000U, REGION_1G, RegNum,
+			       STRONG_ORDERD_SHARED | PRIV_RW_USER_RW | EXECUTE_NEVER);
+	RegNum++;
 
-				if (region_size[i].size > (size + Offset + 1U)) {
-					/*
-					 * Set variables needed to print warning on console.
-					 * xil_printf would be called to print the warning after
-					 * MPU enablement from boot code. As application could
-					 * be running from OCM, printing after MPU enablement
-					 * ensures correct behavior
-					 *
-					 */
-					DDRSizeWarning = 1;
-					DDRSizeIndex = i;
-				}
-				break;
-			}
+	/* Peripherals: the RPU GIC, FPD, upper and lower LPD (IPI, timers, CAN...) */
+	Xil_SetAttribute(0xF9000000U, REGION_1M, RegNum, DEVICE_NONSHARED | PRIV_RW_USER_RW | EXECUTE_NEVER);
+	Update_MpuConfig_Array(0xF9000000U, REGION_1M, RegNum, DEVICE_NONSHARED | PRIV_RW_USER_RW | EXECUTE_NEVER);
+	RegNum++;
+	Xil_SetAttribute(0xFD000000U, REGION_16M, RegNum, DEVICE_NONSHARED | PRIV_RW_USER_RW | EXECUTE_NEVER);
+	Update_MpuConfig_Array(0xFD000000U, REGION_16M, RegNum, DEVICE_NONSHARED | PRIV_RW_USER_RW | EXECUTE_NEVER);
+	RegNum++;
+	Xil_SetAttribute(0xFE000000U, REGION_16M, RegNum, DEVICE_NONSHARED | PRIV_RW_USER_RW | EXECUTE_NEVER);
+	Update_MpuConfig_Array(0xFE000000U, REGION_16M, RegNum, DEVICE_NONSHARED | PRIV_RW_USER_RW | EXECUTE_NEVER);
+	RegNum++;
+	Xil_SetAttribute(0xFF000000U, REGION_16M, RegNum, DEVICE_NONSHARED | PRIV_RW_USER_RW | EXECUTE_NEVER);
+	Update_MpuConfig_Array(0xFF000000U, REGION_16M, RegNum, DEVICE_NONSHARED | PRIV_RW_USER_RW | EXECUTE_NEVER);
+	RegNum++;
+
+	/* Inside the lower LPD, keep out of: both RPU cores' TCM through their
+	 * global addresses, and OCM, where the secure firmware (ATF) runs */
+	Xil_SetAttribute(0xFFE00000U, REGION_1M, RegNum, NO_ACCESS | EXECUTE_NEVER);
+	Update_MpuConfig_Array(0xFFE00000U, REGION_1M, RegNum, NO_ACCESS | EXECUTE_NEVER);
+	RegNum++;
+	Xil_SetAttribute(0xFFFC0000U, REGION_256K, RegNum, NO_ACCESS | EXECUTE_NEVER);
+	Update_MpuConfig_Array(0xFFFC0000U, REGION_256K, RegNum, NO_ACCESS | EXECUTE_NEVER);
+	RegNum++;
+
+	/*
+	 * The core's own DDR carve-out (a reserved-memory region given to it as
+	 * remoteproc memory-region), only if its linker script defines one with
+	 * __r5_ddr_start and __r5_ddr_size. Private to the core, so cached. One
+	 * MPU region: a power of two of at least 32 bytes, aligned to its size.
+	 */
+	{
+		u32 base = (u32)(UINTPTR)__r5_ddr_start;
+		u32 size = (u32)(UINTPTR)__r5_ddr_size;
+
+		if (size >= 32U && (size & (size - 1U)) == 0U && (base & (size - 1U)) == 0U) {
+			/* REGION_<size> encodes log2(size) - 1 */
+			u32 encoding = (u32)__builtin_ctz(size) - 1U;
+
+			Xil_SetAttribute(base, encoding, RegNum, NORM_NSHARED_WB_WA | PRIV_RW_USER_RW);
+			Update_MpuConfig_Array(base, encoding, RegNum, NORM_NSHARED_WB_WA | PRIV_RW_USER_RW);
+			RegNum++;
 		}
-	} else {
-		/**< if the DDR size is > 2GB, truncate it to 2GB */
-		RegSize = REGION_2G;
 	}
-#else
-	/**< For DDRless system, configure region for TCM */
-	RegSize = REGION_256K;
-#endif
-	if (1U == CreateTCMRegion) {
-		/*
-		 * DDR is not mapped at 0x0 in HW design, so
-		 * creating separate MPU region, as TCM and mapped
-		 * DDR are not continuous.
-		 * Note: Creating MPU region for 256 KB of TCM starting
-		 * from 0x0. For split mode 128 KB TCM would be
-		 * available to each R5 core (64 KB at 0x0 and 64 KB
-		 * at 0x20000. We are not fine tuning the MPU region
-		 * as per actual TCM size to avoid consuming extra MPU
-		 * regions.
-		 */
-		Attrib = NORM_NSHARED_WB_WA | PRIV_RW_USER_RW;
-		Xil_SetAttribute(0x0, REGION_256K, RegNum, Attrib);
-		Update_MpuConfig_Array(0x0, REGION_256K, RegNum, Attrib);
-		RegNum++;
-	}
-
-	Attrib = NORM_NSHARED_WB_WA | PRIV_RW_USER_RW;
-	Xil_SetAttribute(Addr, RegSize, RegNum, Attrib);
-	Update_MpuConfig_Array(Addr, RegSize, RegNum, Attrib);
-	RegNum++;
-
-	/*
-	 * 1G of strongly ordered memory from 0x80000000 to 0xBFFFFFFF for PL.
-	 * 512 MB - LPD-PL interface
-	 * 256 MB - FPD-PL (HPM0) interface
-	 * 256 MB - FPD-PL (HPM1) interface
-	 */
-	Addr = 0x80000000;
-	RegSize = REGION_1G;
-	Attrib = STRONG_ORDERD_SHARED | PRIV_RW_USER_RW   ;
-	Xil_SetAttribute(Addr, RegSize, RegNum, Attrib);
-	Update_MpuConfig_Array(Addr, RegSize, RegNum, Attrib);
-	RegNum++;
-
-	/**< 512M of device memory from 0xC0000000 to 0xDFFFFFFF for QSPI */
-	Addr = 0xC0000000U;
-	RegSize = REGION_512M;
-	Attrib = DEVICE_NONSHARED | PRIV_RW_USER_RW   ;
-	Xil_SetAttribute(Addr, RegSize, RegNum, Attrib);
-	Update_MpuConfig_Array(Addr, RegSize, RegNum, Attrib);
-	RegNum++;
-
-	/**< 256M of device memory from 0xE0000000 to 0xEFFFFFFF for PCIe Low */
-	Addr = 0xE0000000U;
-	RegSize = REGION_256M;
-	Attrib = DEVICE_NONSHARED | PRIV_RW_USER_RW   ;
-	Xil_SetAttribute(Addr, RegSize, RegNum, Attrib);
-	Update_MpuConfig_Array(Addr, RegSize, RegNum, Attrib);
-	RegNum++;
-
-	/**< 16M of device memory from 0xF8000000 to 0xF8FFFFFF for STM_CORESIGHT */
-	Addr = 0xF8000000U;
-	RegSize = REGION_16M;
-	Attrib = DEVICE_NONSHARED | PRIV_RW_USER_RW   ;
-	Xil_SetAttribute(Addr, RegSize, RegNum, Attrib);
-	Update_MpuConfig_Array(Addr, RegSize, RegNum, Attrib);
-	RegNum++;
-
-	/**< 1M of device memory from 0xF9000000 to 0xF90FFFFF for RPU_A53_GIC */
-	Addr = 0xF9000000U;
-	RegSize = REGION_1M;
-	Attrib = DEVICE_NONSHARED | PRIV_RW_USER_RW   ;
-	Xil_SetAttribute(Addr, RegSize, RegNum, Attrib);
-	Update_MpuConfig_Array(Addr, RegSize, RegNum, Attrib);
-	RegNum++;
-
-	/**< 16M of device memory from 0xFD000000 to 0xFDFFFFFF for FPS slaves */
-	Addr = 0xFD000000U;
-	RegSize = REGION_16M;
-	Attrib = DEVICE_NONSHARED | PRIV_RW_USER_RW   ;
-	Xil_SetAttribute(Addr, RegSize, RegNum, Attrib);
-	Update_MpuConfig_Array(Addr, RegSize, RegNum, Attrib);
-	RegNum++;
-
-	/**< 16M of device memory from 0xFE000000 to 0xFEFFFFFF for Upper LPS slaves */
-	Addr = 0xFE000000U;
-	RegSize = REGION_16M;
-	Attrib = DEVICE_NONSHARED | PRIV_RW_USER_RW   ;
-	Xil_SetAttribute(Addr, RegSize, RegNum, Attrib);
-	Update_MpuConfig_Array(Addr, RegSize, RegNum, Attrib);
-	RegNum++;
-
-	/*
-	 * 16M of device memory from 0xFF000000 to 0xFFFFFFFF for Lower LPS slaves,
-	 * CSU, PMU, TCM, OCM
-	 */
-	Addr = 0xFF000000U;
-	RegSize = REGION_16M;
-	Attrib = DEVICE_NONSHARED | PRIV_RW_USER_RW   ;
-	Xil_SetAttribute(Addr, RegSize, RegNum, Attrib);
-	Update_MpuConfig_Array(Addr, RegSize, RegNum, Attrib);
-	RegNum++;
-
-	/**< 256K of OCM RAM from 0xFFFC0000 to 0xFFFFFFFF marked as normal memory */
-	Addr = 0xFFFC0000U;
-	RegSize = REGION_256K;
-	Attrib = NORM_NSHARED_WB_WA | PRIV_RW_USER_RW  ;
-	Xil_SetAttribute(Addr, RegSize, RegNum, Attrib);
-	Update_MpuConfig_Array(Addr, RegSize, RegNum, Attrib);
-
-	/**< A total of 10 MPU regions are allocated with another 6 being free for users */
 }
 
 /*****************************************************************************/
