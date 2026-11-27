@@ -46,8 +46,15 @@ static void ipi_irq(void *unused)
      */
     IPI_ISR = sources;
 
-    if (sources & IPI_LINUX)
+    if (sources & IPI_LINUX) {
         rung++;
+        /*
+         * Set the event register: a background waiting in wfe wakes up, and
+         * one about to execute wfe returns at once instead of sleeping
+         * through this doorbell.
+         */
+        __asm__ volatile("sev" ::: "memory");
+    }
 }
 
 int ipi_init(void)

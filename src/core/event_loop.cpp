@@ -38,18 +38,16 @@ void EventLoop::init()
     ipi_notify_linux();
 }
 
-// Sleep until Linux rings. The check runs with IRQs masked, so a doorbell
-// cannot slip in between the check and the wfi; wfi still wakes up on a
-// pending interrupt while IRQs are masked, and unmasking lets it be taken.
+// Sleep until Linux rings, without ever masking interrupts. The IPI interrupt
+// handler records the doorbell and then executes sev, which sets this core's
+// event register. If the doorbell lands between ipi_take() and wfe, the
+// event register is already set and wfe returns at once; otherwise the core
+// sleeps until the interrupt wakes it. A wake-up for any other reason (another
+// interrupt, a sev from the other core) just goes round the loop again.
 void EventLoop::wait_for_doorbell()
 {
-    irq_disable();
-    while (!ipi_take()) {
-        __asm__ volatile("wfi");
-        irq_enable();
-        irq_disable();
-    }
-    irq_enable();
+    while (!ipi_take())
+        __asm__ volatile("wfe" ::: "memory");
 }
 
 void EventLoop::handle_doorbell()
