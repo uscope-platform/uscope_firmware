@@ -67,6 +67,17 @@ CLion, VS Code (CMake Tools) and Qt Creator read `CMakePresets.json` and
 `CMakeUserPresets.json` directly: open the folder and pick the `r5` preset (or
 your local one).
 
+## Documentation
+
+`docs/` is a Sphinx site: usage (the shared memory echo example) and a
+detailed internals section (boot sequence, memory map, MPU, interrupts, the
+shared memory handshake, the event loop). It needs `sphinx-build`, the
+packages in `docs/requirements.txt` and Graphviz (`dot`):
+
+```sh
+cmake --build --preset r5 --target docs     # -> build/docs/index.html
+```
+
 ## Layout
 
 - `src/main.cpp`: entry point. It creates the `uscope::EventLoop`,

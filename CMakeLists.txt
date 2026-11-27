@@ -163,3 +163,13 @@ endfunction()
 
 add_r5_firmware(0)
 add_r5_firmware(1)
+
+# Documentation (docs/, Sphinx + Graphviz): cmake --build <dir> --target docs
+find_program(SPHINX_BUILD sphinx-build)
+if(SPHINX_BUILD)
+    add_custom_target(docs
+        COMMAND ${SPHINX_BUILD} -b html -q ${CMAKE_CURRENT_SOURCE_DIR}/docs
+                ${CMAKE_BINARY_DIR}/docs
+        COMMENT "Building the documentation in ${CMAKE_BINARY_DIR}/docs"
+        VERBATIM)
+endif()
