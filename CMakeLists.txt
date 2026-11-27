@@ -62,16 +62,26 @@ target_compile_options(r5_startup PUBLIC
     $<$<COMPILE_LANGUAGE:C>:-Wall>
 )
 
+# printf from third_party/printf (eyalroz/printf, MIT), configured by
+# src/runtime/printf_config.h. src/runtime/stdio.c puts the standard names on
+# top of it.
+add_library(r5_printf OBJECT third_party/printf/printf/printf.c)
+target_include_directories(r5_printf PUBLIC third_party/printf src/runtime)
+target_compile_definitions(r5_printf PUBLIC PRINTF_INCLUDE_CONFIG_H=1)
+target_compile_options(r5_printf PRIVATE -ffunction-sections -fdata-sections)
+
 # C library and C++ runtime support: no allocation at run time
 # (src/runtime/no_alloc.c), system calls for a firmware without files, with
 # stdout/stderr going to the log area of the shared memory window
-# (src/runtime/syscalls.c)
+# (src/runtime/syscalls.c), and the standard printf family (src/runtime/stdio.c)
 add_library(r5_runtime OBJECT
     src/runtime/no_alloc.c
     src/runtime/no_alloc_new.cpp
     src/runtime/syscalls.c
+    src/runtime/stdio.c
 )
 target_include_directories(r5_runtime PRIVATE src/hal)
+target_link_libraries(r5_runtime PRIVATE r5_printf)
 target_compile_options(r5_runtime PRIVATE
     -ffunction-sections -fdata-sections -Wall -Wextra
 )
@@ -174,7 +184,7 @@ function(add_r5_firmware core)
     target_include_directories(${tgt} PRIVATE src/core src/hal)
     target_compile_options(${tgt} PRIVATE -Wall -Wextra)
     target_compile_definitions(${tgt} PRIVATE R5_CORE=${core})
-    target_link_libraries(${tgt} PRIVATE r5_startup r5_runtime m)
+    target_link_libraries(${tgt} PRIVATE r5_startup r5_runtime r5_printf m)
     set_target_properties(${tgt} PROPERTIES
         SUFFIX .elf
         LINK_DEPENDS "${script};${R5_LINKER_DIR}/r5_sections.ld"
