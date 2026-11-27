@@ -1,0 +1,29 @@
+{
+    "version": 6,
+    "configurePresets": [
+        {
+            "name": "r5",
+            "displayName": "RPU (Cortex-R5F)",
+            "description": "Uses the arm-none-eabi-gcc found in PATH. Put a different toolchain in CMakeUserPresets.json (R5_TOOLCHAIN_PATH).",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build",
+            "toolchainFile": "${sourceDir}/cmake/toolchain-r5.cmake",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release"
+            }
+        },
+        {
+            "name": "r5-nano",
+            "inherits": "r5",
+            "displayName": "RPU (Cortex-R5F), newlib-nano",
+            "binaryDir": "${sourceDir}/build-nano",
+            "cacheVariables": {
+                "R5_NEWLIB_NANO": "ON"
+            }
+        }
+    ],
+    "buildPresets": [
+        { "name": "r5", "configurePreset": "r5" },
+        { "name": "r5-nano", "configurePreset": "r5-nano" }
+    ]
+}

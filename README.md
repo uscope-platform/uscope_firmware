@@ -1,0 +1,73 @@
+# uscope_firmware
+
+Bare-metal firmware for the Zynq UltraScale+ RPU (Cortex-R5F), loaded from
+Linux through remoteproc.
+
+## Toolchain
+
+Any `arm-none-eabi` GCC that ships newlib. The C library is taken from the
+compiler's own sysroot, so nothing else needs installing. Vitis is not
+needed. Any of these works:
+
+- [Arm GNU Toolchain](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads)
+  (`arm-none-eabi`): recommended. It includes newlib and newlib-nano.
+- Distro packages, e.g. Debian/Ubuntu: `gcc-arm-none-eabi libnewlib-arm-none-eabi`
+- The toolchain bundled with Vitis (`armr5-none-eabi-`, no newlib-nano)
+
+You also need CMake ≥ 3.25 and Ninja.
+
+## Building
+
+With the compiler in `PATH`:
+
+```sh
+cmake --preset r5
+cmake --build --preset r5
+```
+
+This builds one firmware per RPU core, `build/uscope_firmware_r5_0.elf` and
+`build/uscope_firmware_r5_1.elf`. Each is compiled with `R5_CORE` set to its
+core number.
+
+The `r5-nano` preset links newlib-nano instead (`build-nano/`).
+
+The configure step prints the compiler, the newlib version and the library
+variant it picked, and stops if the toolchain has no hard-float newlib for the
+R5.
+
+### Using a compiler that is not in PATH
+
+Set `R5_TOOLCHAIN_PATH` to its `bin/` directory, either as an environment
+variable or in a `CMakeUserPresets.json` next to `CMakePresets.json`. That file
+is git-ignored, so machine-specific paths stay out of the repo:
+
+```json
+{
+    "version": 6,
+    "configurePresets": [
+        {
+            "name": "r5-local",
+            "inherits": "r5",
+            "cacheVariables": { "R5_TOOLCHAIN_PATH": "/opt/arm-gnu-toolchain/bin" }
+        }
+    ],
+    "buildPresets": [ { "name": "r5-local", "configurePreset": "r5-local" } ]
+}
+```
+
+### IDEs
+
+CLion, VS Code (CMake Tools) and Qt Creator read `CMakePresets.json` and
+`CMakeUserPresets.json` directly: open the folder and pick the `r5` preset (or
+your local one).
+
+## Layout
+
+- `src/init/`: CPU startup, vectors, MPU and cache code, from the Xilinx
+  standalone BSP (MIT), with the SDT/lopper paths removed
+- `Includes/`: headers for the above, plus `r5_config.h`, the hand-written
+  build configuration
+- `linker/`: linker scripts. `r5_0.ld`/`r5_1.ld` hold each core's memory
+  map (its own TCM: code in ATCM, data/stacks in BTCM), and both include
+  `r5_sections.ld`, the shared section layout
+- `cmake/toolchain-r5.cmake`: cross toolchain definition

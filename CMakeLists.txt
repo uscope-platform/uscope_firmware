@@ -1,0 +1,141 @@
+cmake_minimum_required(VERSION 3.25)
+
+# This is firmware for the R5 only: always cross compile with the R5
+# toolchain (arm-none-eabi-gcc), never the host compiler, whether configured
+# through a preset, a plain `cmake -B build` or an IDE.
+if(NOT CMAKE_TOOLCHAIN_FILE)
+    set(CMAKE_TOOLCHAIN_FILE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/toolchain-r5.cmake
+        CACHE FILEPATH "Cross toolchain file")
+endif()
+
+project(uscope_firmware C ASM)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+# Catch a host compiler anyway (a stale build directory, or an IDE forcing its
+# own compiler): the target triple must be arm-*-eabi.
+execute_process(
+    COMMAND ${CMAKE_C_COMPILER} -dumpmachine
+    OUTPUT_VARIABLE R5_TARGET OUTPUT_STRIP_TRAILING_WHITESPACE)
+if(NOT R5_TARGET MATCHES "^arm.*-eabi")
+    message(FATAL_ERROR
+        "C compiler ${CMAKE_C_COMPILER} targets '${R5_TARGET}', not arm-none-eabi. "
+        "Configure in a fresh build directory with "
+        "-DCMAKE_TOOLCHAIN_FILE=${CMAKE_CURRENT_SOURCE_DIR}/cmake/toolchain-r5.cmake "
+        "(the default), and do not override CMAKE_C_COMPILER.")
+endif()
+
+# Startup and CPU support, from the Xilinx standalone BSP (MIT). Identical
+# for both cores, so it is compiled once and linked into each firmware.
+add_library(r5_startup OBJECT
+    src/init/boot.S
+    src/init/xil-crt0.S
+    src/init/cpu_init.S
+    src/init/asm_vectors.S
+    src/init/vectors.c
+    src/init/xil_exception.c
+    src/init/mpu_r5.c
+    src/init/xil_mpu_r5.c
+    src/init/xil_cache.c
+)
+target_include_directories(r5_startup PUBLIC Includes)
+target_compile_definitions(r5_startup PUBLIC ARMR5)
+target_compile_options(r5_startup PUBLIC
+    -ffunction-sections -fdata-sections
+    $<$<COMPILE_LANGUAGE:C>:-Wall>
+)
+
+# C library: newlib from the toolchain's own sysroot, picked by multilib to
+# match the CPU flags. boot.S/xil-crt0.S are the startup code, so newlib's
+# crt0 is left out (-nostartfiles), but crti/crtbegin/crtend/crtn are still
+# needed: they provide _init/_fini, which __libc_init_array calls from
+# xil-crt0.S. nosys.specs supplies stub syscalls (_write, _sbrk, ...) until
+# there are real ones.
+option(R5_NEWLIB_NANO "Link newlib-nano (smaller printf/malloc) instead of full newlib" OFF)
+
+separate_arguments(_cpu_flags UNIX_COMMAND "${CMAKE_C_FLAGS}")
+
+# Which library variant the compiler picks for our flags. It must be a
+# hard-float one, or libc/libm would not match our calling convention.
+execute_process(
+    COMMAND ${CMAKE_C_COMPILER} ${_cpu_flags} -print-multi-directory
+    OUTPUT_VARIABLE R5_MULTILIB OUTPUT_STRIP_TRAILING_WHITESPACE)
+if(NOT R5_MULTILIB MATCHES "hard")
+    message(FATAL_ERROR
+        "${CMAKE_C_COMPILER} has no hard-float library variant for "
+        "'${CMAKE_C_FLAGS}' (it picked '${R5_MULTILIB}'). Use a toolchain "
+        "whose newlib is built for Cortex-R/v7 hard float, e.g. the Arm GNU Toolchain.")
+endif()
+
+# newlib version, read from the toolchain's headers
+file(WRITE ${CMAKE_BINARY_DIR}/newlib_version.c "#include <_newlib_version.h>\n")
+execute_process(
+    COMMAND ${CMAKE_C_COMPILER} ${_cpu_flags} -E -dM ${CMAKE_BINARY_DIR}/newlib_version.c
+    OUTPUT_VARIABLE _newlib_defs ERROR_QUIET)
+if(NOT _newlib_defs MATCHES "#define _NEWLIB_VERSION \"([^\"]+)\"")
+    message(FATAL_ERROR "${CMAKE_C_COMPILER} does not ship newlib (no _newlib_version.h)")
+endif()
+set(R5_NEWLIB_VERSION ${CMAKE_MATCH_1})
+
+if(R5_NEWLIB_NANO)
+    execute_process(
+        COMMAND ${CMAKE_C_COMPILER} ${_cpu_flags} -print-file-name=libc_nano.a
+        OUTPUT_VARIABLE _nano OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NOT IS_ABSOLUTE "${_nano}")
+        message(FATAL_ERROR "R5_NEWLIB_NANO is ON but this toolchain has no newlib-nano "
+                            "for '${R5_MULTILIB}'")
+    endif()
+    set(_libc_name "newlib-nano")
+else()
+    set(_libc_name "newlib")
+endif()
+
+message(STATUS "R5 compiler: ${CMAKE_C_COMPILER} (GCC ${CMAKE_C_COMPILER_VERSION})")
+message(STATUS "R5 C library: ${_libc_name} ${R5_NEWLIB_VERSION}, variant ${R5_MULTILIB}")
+
+foreach(_crt crti crtbegin crtend crtn)
+    execute_process(
+        COMMAND ${CMAKE_C_COMPILER} ${_cpu_flags} -print-file-name=${_crt}.o
+        OUTPUT_VARIABLE CRT_${_crt} OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NOT IS_ABSOLUTE "${CRT_${_crt}}")
+        message(FATAL_ERROR "toolchain has no ${_crt}.o for: ${CMAKE_C_FLAGS}")
+    endif()
+endforeach()
+
+# The crt objects must sit around everything else on the link line
+set(CMAKE_C_LINK_EXECUTABLE
+    "<CMAKE_C_COMPILER> <FLAGS> <CMAKE_C_LINK_FLAGS> <LINK_FLAGS> ${CRT_crti} ${CRT_crtbegin} <OBJECTS> -o <TARGET> <LINK_LIBRARIES> ${CRT_crtend} ${CRT_crtn}")
+
+# One firmware per RPU core: uscope_firmware_r5_<core>.elf, linked with
+# linker/r5_<core>.ld and built with R5_CORE=<core>
+set(R5_LINKER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/linker)
+
+function(add_r5_firmware core)
+    set(tgt uscope_firmware_r5_${core})
+    set(script ${R5_LINKER_DIR}/r5_${core}.ld)
+
+    add_executable(${tgt} src/main.c)
+    target_compile_definitions(${tgt} PRIVATE R5_CORE=${core})
+    target_link_libraries(${tgt} PRIVATE r5_startup m)
+    set_target_properties(${tgt} PROPERTIES
+        SUFFIX .elf
+        LINK_DEPENDS "${script};${R5_LINKER_DIR}/r5_sections.ld"
+    )
+    target_link_options(${tgt} PRIVATE
+        -L${R5_LINKER_DIR}              # for INCLUDE r5_sections.ld
+        -T ${script}
+        -nostartfiles
+        $<$<BOOL:${R5_NEWLIB_NANO}>:--specs=nano.specs>
+        --specs=nosys.specs
+        -Wl,--gc-sections
+        -Wl,-Map=$<TARGET_FILE_DIR:${tgt}>/${tgt}.map
+    )
+    add_custom_command(TARGET ${tgt} POST_BUILD
+        COMMAND ${CMAKE_SIZE} $<TARGET_FILE:${tgt}>
+        VERBATIM)
+endfunction()
+
+add_r5_firmware(0)
+add_r5_firmware(1)

@@ -1,0 +1,188 @@
+/*
+ * Section layout shared by the R5_0 and R5_1 linker scripts.
+ *
+ * Derived from the Vitis-generated Cortex-R5 lscript.ld:
+ * Copyright (C) 2023 - 2025 Advanced Micro Devices, Inc. All Rights Reserved.
+ * SPDX-License-Identifier: MIT
+ *
+ * The including script defines two memory regions:
+ *   REGION_CODE  vectors, boot code, text, read-only data (ATCM)
+ *   REGION_DATA  data, bss, heap and all stacks           (BTCM)
+ * Everything is loaded in place by remoteproc, so there is no load/run
+ * address split and nothing is copied at startup.
+ */
+
+_STACK_SIZE            = DEFINED(_STACK_SIZE)            ? _STACK_SIZE            : 0x2000;
+_HEAP_SIZE             = DEFINED(_HEAP_SIZE)             ? _HEAP_SIZE             : 0x2000;
+_ABORT_STACK_SIZE      = DEFINED(_ABORT_STACK_SIZE)      ? _ABORT_STACK_SIZE      : 1024;
+_SUPERVISOR_STACK_SIZE = DEFINED(_SUPERVISOR_STACK_SIZE) ? _SUPERVISOR_STACK_SIZE : 2048;
+_IRQ_STACK_SIZE        = DEFINED(_IRQ_STACK_SIZE)        ? _IRQ_STACK_SIZE        : 1024;
+_FIQ_STACK_SIZE        = DEFINED(_FIQ_STACK_SIZE)        ? _FIQ_STACK_SIZE        : 1024;
+_UNDEF_STACK_SIZE      = DEFINED(_UNDEF_STACK_SIZE)      ? _UNDEF_STACK_SIZE      : 1024;
+
+ENTRY(_boot)
+
+SECTIONS
+{
+    /* ---- REGION_CODE ------------------------------------------------- */
+
+    /* Exception vectors must be at address 0 (LOVEC) */
+    .vectors : {
+        KEEP (*(.vectors))
+        *(.boot)
+    } > REGION_CODE
+
+    .bootdata : {
+        *(.bootdata)
+    } > REGION_CODE
+
+    .text : {
+        *(.text)
+        *(.text.*)
+        *(.gnu.linkonce.t.*)
+        *(.plt)
+        *(.gnu_warning)
+        *(.glue_7)
+        *(.glue_7t)
+        *(.vfp11_veneer)
+        *(.ARM.extab)
+        *(.gnu.linkonce.armextab.*)
+    } > REGION_CODE
+
+    /*
+     * Some toolchains pass --build-id by default. Without a place for the
+     * note the linker puts it first, in front of the vectors.
+     */
+    .note.gnu.build-id : {
+        KEEP (*(.note.gnu.build-id))
+    } > REGION_CODE
+
+    /* _init/_fini from crti.o/crtn.o, called by __libc_init_array */
+    .init : {
+        KEEP (*(.init))
+    } > REGION_CODE
+
+    .fini : {
+        KEEP (*(.fini))
+    } > REGION_CODE
+
+    .rodata : {
+        __rodata_start = .;
+        *(.rodata)
+        *(.rodata.*)
+        *(.gnu.linkonce.r.*)
+        __rodata_end = .;
+    } > REGION_CODE
+
+    .ARM.exidx : {
+        __exidx_start = .;
+        *(.ARM.exidx*)
+        *(.gnu.linkonce.armexidix.*.*)
+        __exidx_end = .;
+    } > REGION_CODE
+
+    .eh_frame : {
+        KEEP (*(.eh_frame))
+    } > REGION_CODE
+
+    .preinit_array : {
+        __preinit_array_start = .;
+        KEEP (*(SORT(.preinit_array.*)))
+        KEEP (*(.preinit_array))
+        __preinit_array_end = .;
+    } > REGION_CODE
+
+    .init_array : {
+        __init_array_start = .;
+        KEEP (*(SORT(.init_array.*)))
+        KEEP (*(.init_array))
+        __init_array_end = .;
+    } > REGION_CODE
+
+    .fini_array : {
+        __fini_array_start = .;
+        KEEP (*(SORT(.fini_array.*)))
+        KEEP (*(.fini_array))
+        __fini_array_end = .;
+    } > REGION_CODE
+
+    /* ---- REGION_DATA ------------------------------------------------- */
+
+    .data : {
+        __data_start = .;
+        *(.data)
+        *(.data.*)
+        *(.gnu.linkonce.d.*)
+        *(.got)
+        *(.got.plt)
+        __data_end = .;
+    } > REGION_DATA
+
+    /* xil-crt0.S clears .sbss and .bss */
+    .sbss (NOLOAD) : {
+        __sbss_start = .;
+        *(.sbss)
+        *(.sbss.*)
+        *(.gnu.linkonce.sb.*)
+        __sbss_end = .;
+    } > REGION_DATA
+
+    .bss (NOLOAD) : {
+        . = ALIGN(4);
+        __bss_start__ = .;
+        *(.bss)
+        *(.bss.*)
+        *(.gnu.linkonce.b.*)
+        *(COMMON)
+        . = ALIGN(4);
+        __bss_end__ = .;
+    } > REGION_DATA
+
+    /* newlib's _sbrk (libnosys) grows the heap upwards from `end` */
+    .heap (NOLOAD) : {
+        . = ALIGN(16);
+        _heap = .;
+        _heap_start = .;
+        end = .;
+        . += _HEAP_SIZE;
+        _heap_end = .;
+    } > REGION_DATA
+
+    /* Stacks grow down: each __*_stack symbol is the top of its stack */
+    .stack (NOLOAD) : {
+        . = ALIGN(16);
+        _stack_end = .;
+        . += _STACK_SIZE;
+        . = ALIGN(16);
+        __stack = .;
+        _irq_stack_end = .;
+        . += _IRQ_STACK_SIZE;
+        . = ALIGN(16);
+        __irq_stack = .;
+        _supervisor_stack_end = .;
+        . += _SUPERVISOR_STACK_SIZE;
+        . = ALIGN(16);
+        __supervisor_stack = .;
+        _abort_stack_end = .;
+        . += _ABORT_STACK_SIZE;
+        . = ALIGN(16);
+        __abort_stack = .;
+        _fiq_stack_end = .;
+        . += _FIQ_STACK_SIZE;
+        . = ALIGN(16);
+        __fiq_stack = .;
+        _undef_stack_end = .;
+        . += _UNDEF_STACK_SIZE;
+        . = ALIGN(16);
+        __undef_stack = .;
+    } > REGION_DATA
+
+    /DISCARD/ : {
+        *(.note.GNU-stack)
+        *(.gnu_debuglink)
+    }
+}
+
+/* The R5 takes exceptions at address 0 (LOVEC): nothing may come first */
+ASSERT(_vector_table == ORIGIN(REGION_CODE) && ORIGIN(REGION_CODE) == 0,
+       "the vector table must be at address 0")

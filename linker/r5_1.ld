@@ -1,0 +1,18 @@
+/*
+ * Linker script for RPU core 1 (R5_1), split mode.
+ *
+ * Addresses are the core's local view of its own TCM, the same as on R5_0.
+ * remoteproc maps them to R5_1's banks: ATCM 0xFFE90000, BTCM 0xFFEB0000
+ * (global addresses).
+ */
+
+MEMORY
+{
+    ATCM (rwx) : ORIGIN = 0x00000000, LENGTH = 64K
+    BTCM (rw)  : ORIGIN = 0x00020000, LENGTH = 64K
+}
+
+REGION_ALIAS("REGION_CODE", ATCM);
+REGION_ALIAS("REGION_DATA", BTCM);
+
+INCLUDE r5_sections.ld
