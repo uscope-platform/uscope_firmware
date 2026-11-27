@@ -6,8 +6,7 @@ Linux through remoteproc.
 ## Toolchain
 
 Any `arm-none-eabi` GCC that ships newlib. The C library is taken from the
-compiler's own sysroot, so nothing else needs installing. Vitis is not
-needed. Any of these works:
+compiler's own sysroot, so nothing else needs installing. Any of these works:
 
 - [Arm GNU Toolchain](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads)
   (`arm-none-eabi`): recommended. It includes newlib and newlib-nano.
@@ -78,7 +77,7 @@ your local one).
 - `src/hal/`: register-level drivers (C): GIC, IPI doorbell, shared memory
   window and mailbox
 - `src/init/`: CPU startup, vectors, MPU and cache code, from the Xilinx
-  standalone BSP (MIT), with the SDT/lopper paths removed
+  standalone BSP (MIT), configured by hand through `r5_config.h`
 - `Includes/`: headers for the above, plus `r5_config.h`, the hand-written
   build configuration
 - `linker/`: linker scripts. `r5_0.ld`/`r5_1.ld` hold each core's memory
