@@ -130,9 +130,12 @@ static u32 DDRSizeIndex;
 #endif
 #endif
 
-/* uScope: a core's DDR carve-out, defined by its linker script if it has one */
-extern char __r5_ddr_start[] __attribute__((weak));
-extern char __r5_ddr_size[] __attribute__((weak));
+/* uScope: the two halves of a core's DDR carve-out, defined by its linker
+ * script if it has one (r5_<core>_ddr.ld, R5_DDR=ON) */
+extern char __r5_ddr_code_start[] __attribute__((weak));
+extern char __r5_ddr_code_size[] __attribute__((weak));
+extern char __r5_ddr_data_start[] __attribute__((weak));
+extern char __r5_ddr_data_size[] __attribute__((weak));
 
 /************************** Function Prototypes ******************************/
 #if defined (__GNUC__)
@@ -140,6 +143,7 @@ void Init_MPU(void) __attribute__((__section__(".boot")));
 void Print_DDRSize_Warning(void) __attribute__((__section__(".boot")));
 static void Xil_SetAttribute(u32 addr, u32 reg_size, u32 reg_num, u32 attrib) __attribute__((__section__(".boot")));
 static void Xil_DisableMPURegions(void) __attribute__((__section__(".boot")));
+static void Map_DDR_Region(u32 base, u32 size, u32 *RegNum, u32 attrib) __attribute__((__section__(".boot")));
 static inline void Update_MpuConfig_Array(u32 Addr, u32 RegSize, u32 RegNum,
 		u32 Attrib) __attribute__((__section__(".boot")));
 #elif defined (__ICCARM__)
@@ -235,22 +239,35 @@ void Init_MPU(void)
 
 	/*
 	 * The core's own DDR carve-out (a reserved-memory region given to it as
-	 * remoteproc memory-region), only if its linker script defines one with
-	 * __r5_ddr_start and __r5_ddr_size. Private to the core, so cached. One
-	 * MPU region: a power of two of at least 32 bytes, aligned to its size.
+	 * remoteproc memory-region), only if its linker script defines one
+	 * (R5_DDR=ON). Private to the core, so cached. Its code half is
+	 * read-only, so a wild write cannot corrupt the program; its data half
+	 * is never executed.
 	 */
-	{
-		u32 base = (u32)(UINTPTR)__r5_ddr_start;
-		u32 size = (u32)(UINTPTR)__r5_ddr_size;
+	Map_DDR_Region((u32)(UINTPTR)__r5_ddr_code_start, (u32)(UINTPTR)__r5_ddr_code_size,
+		       &RegNum, NORM_NSHARED_WB_WA | PRIV_RO_USER_RO);
+	Map_DDR_Region((u32)(UINTPTR)__r5_ddr_data_start, (u32)(UINTPTR)__r5_ddr_data_size,
+		       &RegNum, NORM_NSHARED_WB_WA | PRIV_RW_USER_RW | EXECUTE_NEVER);
+}
 
-		if (size >= 32U && (size & (size - 1U)) == 0U && (base & (size - 1U)) == 0U) {
-			/* REGION_<size> encodes log2(size) - 1 */
-			u32 encoding = (u32)__builtin_ctz(size) - 1U;
+/*****************************************************************************/
+/**
+*
+* uScope: map one part of the core's DDR carve-out with the next MPU region.
+* Skipped if the linker script does not define it (size 0). A region is a
+* power of two of at least 32 bytes, aligned to its size, which the DDR linker
+* scripts assert.
+*
+******************************************************************************/
+static void Map_DDR_Region(u32 base, u32 size, u32 *RegNum, u32 attrib)
+{
+	if (size >= 32U && (size & (size - 1U)) == 0U && (base & (size - 1U)) == 0U) {
+		/* REGION_<size> encodes log2(size) - 1 */
+		u32 encoding = (u32)__builtin_ctz(size) - 1U;
 
-			Xil_SetAttribute(base, encoding, RegNum, NORM_NSHARED_WB_WA | PRIV_RW_USER_RW);
-			Update_MpuConfig_Array(base, encoding, RegNum, NORM_NSHARED_WB_WA | PRIV_RW_USER_RW);
-			RegNum++;
-		}
+		Xil_SetAttribute(base, encoding, *RegNum, attrib);
+		Update_MpuConfig_Array(base, encoding, *RegNum, attrib);
+		(*RegNum)++;
 	}
 }
 

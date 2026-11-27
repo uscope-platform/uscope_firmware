@@ -31,14 +31,15 @@ each bank through a global address:
 
 TCM is single-cycle memory, separate from the caches. The firmware lives
 entirely in it: code and read-only data in ATCM, everything writable in BTCM.
-Nothing is placed in DDR. A core's TCM is powered only while remoteproc has
+Nothing is placed in DDR unless the firmware is built with ``R5_DDR=ON`` (see
+"Code and data in DDR" below). A core's TCM is powered only while remoteproc has
 the core up, which matters to anything Linux does with it (see
 :doc:`shared_memory`).
 
 Linker scripts
 --------------
 
-``linker/`` has three files:
+``linker/`` has these files:
 
 * ``r5_0.ld`` and ``r5_1.ld``, one per core, passed to the linker with
   ``-T``. Each defines the core's memory regions and includes the shared
@@ -54,7 +55,9 @@ Linker scripts
          MAILBOX (rw) : ORIGIN = 0x00020000 + 64K - 12, LENGTH = 12
      }
 
+     REGION_ALIAS("REGION_BOOT", ATCM);
      REGION_ALIAS("REGION_CODE", ATCM);
+     REGION_ALIAS("REGION_STACK", BTCM);
      REGION_ALIAS("REGION_DATA", BTCM);
      REGION_ALIAS("REGION_CRASH", CRASH);
      REGION_ALIAS("REGION_MAILBOX", MAILBOX);
@@ -65,7 +68,12 @@ Linker scripts
   core's global addresses. They are separate so that the cores can diverge
   (a core-specific region, a different split of TCM) without touching the
   other.
-* ``r5_sections.ld``, the section layout, written against the four region
+* ``r5_0_ddr.ld`` and ``r5_1_ddr.ld``, used instead with ``R5_DDR=ON``:
+  the same TCM regions plus the core's DDR carve-out, with ``REGION_CODE``
+  and ``REGION_DATA`` in DDR (see "Code and data in DDR" below), and
+  ``r5_ddr_checks.ld``, which they include to check that each half is one
+  MPU region.
+* ``r5_sections.ld``, the section layout, written against the region
   aliases rather than the regions themselves. It is derived from the
   linker script Vitis generates for the R5 (MIT), with every DDR placement
   moved into TCM and the sections of other architectures removed
@@ -353,18 +361,23 @@ and then through the core's own code, and Linux itself hung. The table in
      - **no access**
      - OCM, where the secure firmware (ATF) runs
    * - (9)
-     - ``__r5_ddr_start``
-     - ``__r5_ddr_size``
-     - normal, write-back, write-allocate
-     - the core's own DDR carve-out, only if its linker script defines one
-       (below)
-   * - 9 or 10
+     - ``__r5_ddr_code_start``
+     - ``__r5_ddr_code_size``
+     - normal, write-back, write-allocate, **read-only**
+     - code half of the core's DDR carve-out, only with ``R5_DDR=ON`` (below)
+   * - (10)
+     - ``__r5_ddr_data_start``
+     - ``__r5_ddr_data_size``
+     - normal, write-back, write-allocate, execute-never
+     - data half of the core's DDR carve-out, only with ``R5_DDR=ON``
+   * - 9 or 11
      - the window
      - window size
      - normal, **non-cacheable**, shared, execute-never
      - shared memory window, added at run time (:doc:`shared_memory`)
 
-All regions give full access to privileged and user code. Regions 7 and 8 are
+All regions but the DDR code half give full access to privileged and user
+code. Regions 7 and 8 are
 inside region 6 and override it, being numbered higher.
 
 ATCM and BTCM are mapped exactly, as two 64 KiB regions rather than one
@@ -372,39 +385,75 @@ region over both. The R5's addresses between and above them
 (``0x10000``–``0x1FFFF``, ``0x30000`` up) are not TCM: they would reach DDR.
 
 Of the 16 regions, 9 are used at boot and the window takes the next, leaving
-six free (five with a DDR carve-out).
+six free (four with ``R5_DDR=ON``).
 
-A DDR carve-out
-~~~~~~~~~~~~~~~
+Code and data in DDR
+~~~~~~~~~~~~~~~~~~~~
 
-A core can be given private DDR for code or data that does not fit in TCM: a
-``reserved-memory`` region with ``no-map``, given to the core in the device
-tree as its remoteproc ``memory-region``. R5_1 already has one, ``rproc1``,
-8 MiB at ``0x0A000000`` (``uscope_r5_1.dtsi`` in ``meta-uscope-k26``); the
-generated tree gives R5_0 ``rproc0``, 384 KiB at ``0x09800000``.
+Each core has a private 8 MiB DDR carve-out: a ``reserved-memory`` region
+with ``no-map``, given to the core in the device tree as its remoteproc
+``memory-region`` (``uscope_r5_0.dtsi`` and ``uscope_r5_1.dtsi`` in
+``meta-uscope-k26``):
 
-To use one, the core's linker script (``r5_0.ld`` or ``r5_1.ld``) gets a
-memory region for it, the sections to place there, and two symbols:
+.. list-table::
+   :header-rows: 1
 
-.. code-block:: text
+   * - Core
+     - Region
+     - Code half (read-only, executable)
+     - Data half (read/write, execute-never)
+   * - R5_0
+     - ``rproc0``
+     - ``0x09800000``, 4 MiB
+     - ``0x09C00000``, 4 MiB
+   * - R5_1
+     - ``rproc1``
+     - ``0x0A000000``, 4 MiB
+     - ``0x0A400000``, 4 MiB
 
-   MEMORY
-   {
-       ...
-       DDR (rwx) : ORIGIN = 0x0A000000, LENGTH = 8M
-   }
+The default build does not use it. Configuring with ``-DR5_DDR=ON`` (or the
+``r5-ddr`` preset) links each core with ``linker/r5_<core>_ddr.ld`` instead
+of ``r5_<core>.ld``, which places:
 
-   __r5_ddr_start = ORIGIN(DDR);
-   __r5_ddr_size  = LENGTH(DDR);
+* in ATCM: the vectors, the boot code, ``.bootdata`` (written by
+  ``Init_MPU()`` before the MPU is on) and functions marked ``TCM_CODE``;
+* in BTCM: the stacks, then variables marked ``TCM_DATA``, and at its end the
+  crash record and the mailbox, which Linux reaches through the core's global
+  TCM address;
+* in the DDR code half: ``.text``, ``.rodata`` and the other read-only
+  sections;
+* in the DDR data half: ``.data``, ``.sbss`` and ``.bss``.
 
-``Init_MPU()`` reads the two symbols (declared weak, so they are 0 when a
-script does not define them) and maps the carve-out as normal cached
-memory: it is the core's alone, so no cache maintenance is needed. It must be
-one MPU region, a power of two aligned to its size: 8 MiB at ``0x0A000000``
-is; R5_0's 384 KiB is not, and would be mapped as a 512 KiB region over
-memory it does not own, or need a device tree change. remoteproc loads the
-DDR sections into the carve-out from the ELF like any other segment. The
-vector table and boot code stay in ATCM: the core always boots from 0.
+``r5_sections.ld`` names these places ``REGION_BOOT``, ``REGION_CODE``,
+``REGION_STACK`` and ``REGION_DATA``; the TCM-only scripts alias the first two
+to ATCM and the other two to BTCM, so the default image is unchanged.
+
+Each half is one MPU region (the table above): 4 MiB, aligned to 4 MiB, which
+``r5_ddr_checks.ld`` asserts. ``Init_MPU()`` maps them from the
+``__r5_ddr_code_*`` and ``__r5_ddr_data_*`` symbols the script defines
+(declared weak, so 0 in the TCM-only build, where nothing is mapped). Both are
+cached write-back: the carve-out is the core's alone, so no cache maintenance
+is needed. The code half is read-only, so a wild write faults instead of
+corrupting the program; the data half is execute-never.
+
+remoteproc loads the DDR segments into the carve-out from the ELF like the TCM
+ones (DDR has the same address for the R5 and Linux). The core still boots
+from address 0, so the vectors and boot code stay in ATCM.
+
+DDR is slower than TCM on a cache miss, and the caches are 32 KiB each. Code
+that must run in bounded time (interrupt handlers, the control loop) and the
+data it touches every period can be kept in TCM with the marks from
+``src/hal/tcm.h``:
+
+.. code-block:: cpp
+
+   #include "tcm.h"
+
+   TCM_CODE void control_step() { ... }
+   TCM_DATA static int32_t samples[256];
+
+``TCM_DATA`` variables are loaded from the ELF file and not cleared at
+startup; uninitialised ones are zero because the file holds zeros for them.
 
 Region sizes are powers of two from 32 bytes to 4 GiB, and a region's base
 must be aligned to its size. That constraint is why the shared memory window
@@ -416,7 +465,7 @@ Caches
 The R5 has separate 32 KiB instruction and data caches with 32-byte lines.
 They are invalidated and enabled by ``boot.S`` (see :doc:`startup`). TCM is
 never cached, and device and strongly ordered regions are not either, so
-today the caches only matter for a DDR carve-out, if a core has one.
+the caches only matter with ``R5_DDR=ON``.
 
 The R5's caches are **not coherent** with the APU's: data the R5 reads from
 cached DDR may be a stale copy, and data it writes may sit in its cache where

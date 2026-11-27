@@ -172,9 +172,25 @@ endforeach()
 # linker/r5_<core>.ld and built with R5_CORE=<core>
 set(R5_LINKER_DIR ${CMAKE_CURRENT_SOURCE_DIR}/linker)
 
+# Where the program goes. OFF: entirely in the core's TCM (64 KiB code, 64 KiB
+# data and stacks). ON: code and data in the core's 8 MB DDR carve-out (rproc0
+# / rproc1 in the device tree), 4 MB for code and 4 MB for data, with only the
+# vectors, boot code, stacks and what is marked TCM_CODE / TCM_DATA (tcm.h)
+# left in TCM. Linked with linker/r5_<core>_ddr.ld.
+option(R5_DDR "Put code and data in the core's DDR carve-out instead of TCM" OFF)
+if(R5_DDR)
+    set(R5_LINKER_SUFFIX _ddr)
+    set(R5_EXTRA_LINKER_SCRIPTS ${R5_LINKER_DIR}/r5_ddr_checks.ld)
+    message(STATUS "R5 memory: code and data in DDR (R5_DDR=ON)")
+else()
+    set(R5_LINKER_SUFFIX "")
+    set(R5_EXTRA_LINKER_SCRIPTS "")
+    message(STATUS "R5 memory: TCM only")
+endif()
+
 function(add_r5_firmware core)
     set(tgt uscope_firmware_r5_${core})
-    set(script ${R5_LINKER_DIR}/r5_${core}.ld)
+    set(script ${R5_LINKER_DIR}/r5_${core}${R5_LINKER_SUFFIX}.ld)
 
     add_executable(${tgt}
         src/main.cpp
@@ -191,10 +207,10 @@ function(add_r5_firmware core)
     target_link_libraries(${tgt} PRIVATE r5_startup r5_runtime r5_printf m)
     set_target_properties(${tgt} PROPERTIES
         SUFFIX .elf
-        LINK_DEPENDS "${script};${R5_LINKER_DIR}/r5_sections.ld"
+        LINK_DEPENDS "${script};${R5_LINKER_DIR}/r5_sections.ld;${R5_EXTRA_LINKER_SCRIPTS}"
     )
     target_link_options(${tgt} PRIVATE
-        -L${R5_LINKER_DIR}              # for INCLUDE r5_sections.ld
+        -L${R5_LINKER_DIR}              # for INCLUDE r5_sections.ld, r5_ddr_checks.ld
         -T ${script}
         -nostartfiles
         $<$<BOOL:${R5_NEWLIB_NANO}>:--specs=nano.specs>

@@ -20,10 +20,21 @@
             "cacheVariables": {
                 "R5_NEWLIB_NANO": "ON"
             }
+        },
+        {
+            "name": "r5-ddr",
+            "inherits": "r5",
+            "displayName": "RPU (Cortex-R5F), code and data in DDR",
+            "description": "Links code and data into each core's 8 MB DDR carve-out (R5_DDR=ON); needs the rproc0/rproc1 reserved-memory regions in the device tree.",
+            "binaryDir": "${sourceDir}/build-ddr",
+            "cacheVariables": {
+                "R5_DDR": "ON"
+            }
         }
     ],
     "buildPresets": [
         { "name": "r5", "configurePreset": "r5" },
-        { "name": "r5-nano", "configurePreset": "r5-nano" }
+        { "name": "r5-nano", "configurePreset": "r5-nano" },
+        { "name": "r5-ddr", "configurePreset": "r5-ddr" }
     ]
 }

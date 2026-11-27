@@ -5,11 +5,16 @@
  * Copyright (C) 2023 - 2025 Advanced Micro Devices, Inc. All Rights Reserved.
  * SPDX-License-Identifier: MIT
  *
- * The including script defines three memory regions:
- *   REGION_CODE     vectors, boot code, text, read-only data (ATCM)
- *   REGION_DATA     all stacks (first), data, bss            (BTCM)
+ * The including script defines these memory regions:
+ *   REGION_BOOT     vectors, boot code, TCM_CODE functions    (ATCM)
+ *   REGION_CODE     text, read-only data                      (ATCM or DDR)
+ *   REGION_STACK    all stacks (first), TCM_DATA variables    (BTCM)
+ *   REGION_DATA     data, bss                                 (BTCM or DDR)
  *   REGION_CRASH    crash record, read by Linux after a panic (end of BTCM)
  *   REGION_MAILBOX  shared memory mailbox for Linux          (end of BTCM)
+ * The TCM-only scripts (r5_<core>.ld) alias BOOT and CODE to ATCM, STACK and
+ * DATA to BTCM; the DDR scripts (r5_<core>_ddr.ld, R5_DDR=ON) put CODE and
+ * DATA in the two halves of the core's DDR carve-out.
  * Everything is loaded in place by remoteproc, so there is no load/run
  * address split and nothing is copied at startup.
  *
@@ -34,17 +39,26 @@ ENTRY(_vector_table)
 
 SECTIONS
 {
-    /* ---- REGION_CODE ------------------------------------------------- */
+    /* ---- REGION_BOOT ------------------------------------------------- */
 
     /* Exception vectors must be at address 0 (LOVEC) */
     .vectors : {
         KEEP (*(.vectors))
         *(.boot)
-    } > REGION_CODE
+    } > REGION_BOOT
 
+    /* Written by Init_MPU() before the MPU is on: Mpu_Config */
     .bootdata : {
         *(.bootdata)
-    } > REGION_CODE
+    } > REGION_BOOT
+
+    /* Functions marked TCM_CODE (tcm.h): always in ATCM */
+    .tcm_text : {
+        *(.tcm_text)
+        *(.tcm_text.*)
+    } > REGION_BOOT
+
+    /* ---- REGION_CODE ------------------------------------------------- */
 
     .text : {
         *(.text)
@@ -116,7 +130,7 @@ SECTIONS
         __fini_array_end = .;
     } > REGION_CODE
 
-    /* ---- REGION_DATA ------------------------------------------------- */
+    /* ---- REGION_STACK ------------------------------------------------ */
 
     /*
      * Stacks grow down: each __*_stack symbol is the top of its stack.
@@ -154,7 +168,15 @@ SECTIONS
         . += _UNDEF_STACK_SIZE;
         . = ALIGN(16);
         __undef_stack = .;
-    } > REGION_DATA
+    } > REGION_STACK
+
+    /* Variables marked TCM_DATA (tcm.h): always in BTCM, loaded, not cleared */
+    .tcm_data : {
+        *(.tcm_data)
+        *(.tcm_data.*)
+    } > REGION_STACK
+
+    /* ---- REGION_DATA ------------------------------------------------- */
 
     .data : {
         __data_start = .;
@@ -220,7 +242,7 @@ ASSERT(ADDR(.shm_mailbox) == 0x2FFF4 && SIZEOF(.shm_mailbox) == 12,
        "the shm mailbox must be the last 12 bytes of BTCM (0x2FFF4)")
 
 /* The R5 takes exceptions at address 0 (LOVEC): nothing may come first */
-ASSERT(_vector_table == ORIGIN(REGION_CODE) && ORIGIN(REGION_CODE) == 0,
+ASSERT(_vector_table == ORIGIN(REGION_BOOT) && ORIGIN(REGION_BOOT) == 0,
        "the vector table must be at address 0")
 
 /* Linux reads the crash record at BTCM offset 0xFFD4: keep both sides in step */
@@ -228,5 +250,5 @@ ASSERT(ADDR(.crash_record) == 0x2FFD4 && SIZEOF(.crash_record) == 32,
        "the crash record must be the 32 bytes below the mailbox (0x2FFD4)")
 
 /* The System stack must start at the bottom of BTCM: the unmapped hole below is its guard */
-ASSERT(_stack_end == ORIGIN(REGION_DATA),
+ASSERT(_stack_end == ORIGIN(REGION_STACK),
        "the System stack must be the first thing in BTCM")
