@@ -9,7 +9,7 @@
             "binaryDir": "${sourceDir}/build",
             "toolchainFile": "${sourceDir}/cmake/toolchain-r5.cmake",
             "cacheVariables": {
-                "CMAKE_BUILD_TYPE": "Release"
+                "CMAKE_BUILD_TYPE": "MinSizeRel"
             }
         },
         {

@@ -21,8 +21,12 @@ add_compile_options(
     $<$<COMPILE_LANGUAGE:CXX>:-fno-threadsafe-statics>
 )
 
+# Optimise for size by default (MinSizeRel: -Os -DNDEBUG): code lives in the
+# core's 64 KiB of ATCM, and -O3 makes compiled code about half as large
+# again for little speed on the R5. Hot functions can still ask for speed
+# with __attribute__((optimize("O2"))).
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
-    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+    set(CMAKE_BUILD_TYPE MinSizeRel CACHE STRING "Build type" FORCE)
 endif()
 
 # Catch a host compiler anyway (a stale build directory, or an IDE forcing its

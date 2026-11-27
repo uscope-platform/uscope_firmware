@@ -31,12 +31,18 @@ set(CMAKE_ASM_COMPILER ${R5_GCC})
 set(CMAKE_OBJCOPY      ${R5_PREFIX}objcopy CACHE FILEPATH "")
 set(CMAKE_SIZE         ${R5_PREFIX}size    CACHE FILEPATH "")
 
-# Cortex-R5F, ARM state, VFPv3-D16 with the hard-float ABI. In the *_INIT
-# flags so compiler checks, newlib multilib selection and the link all agree.
-set(R5_CPU_FLAGS "-mcpu=cortex-r5 -marm -mfpu=vfpv3-d16 -mfloat-abi=hard")
-set(CMAKE_C_FLAGS_INIT   "${R5_CPU_FLAGS}")
-set(CMAKE_CXX_FLAGS_INIT "${R5_CPU_FLAGS}")
-set(CMAKE_ASM_FLAGS_INIT "${R5_CPU_FLAGS}")
+# Cortex-R5F, VFPv3-D16 with the hard-float ABI. In the *_INIT flags so
+# compiler checks, newlib multilib selection and the link all agree.
+#
+# C and C++ are compiled to Thumb-2: about a third smaller than ARM code, at
+# nearly the same speed on the R5. The assembly stays ARM: the vector table
+# and the exception entry code must be, since the core takes exceptions in
+# ARM state (SCTLR.TE = 0). Calls between the two switch state on their own
+# (the linker turns BL into BLX where needed).
+set(R5_CPU_FLAGS "-mcpu=cortex-r5 -mfpu=vfpv3-d16 -mfloat-abi=hard")
+set(CMAKE_C_FLAGS_INIT   "${R5_CPU_FLAGS} -mthumb")
+set(CMAKE_CXX_FLAGS_INIT "${R5_CPU_FLAGS} -mthumb")
+set(CMAKE_ASM_FLAGS_INIT "${R5_CPU_FLAGS} -marm")
 
 # No OS to run test executables on
 set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
