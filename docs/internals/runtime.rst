@@ -183,10 +183,12 @@ stdin, stdout and stderr:
        terminal.
    * - ``_isatty``
      - ``1`` for stdin, stdout, stderr.
-   * - ``_exit``
-     - masks IRQs and FIQs and sleeps in ``wfi`` forever: the core stops.
+   * - ``_exit``, ``exit()``
+     - ``panic()``: the core stops and records why (:doc:`crashes`).
+       Defining ``exit()`` too keeps newlib's exit-time stdio cleanup out of
+       the image.
    * - ``abort()``
-     - ``_exit(134)``. Replacing newlib's ``abort()``, which goes through
+     - ``panic()``. Replacing newlib's ``abort()``, which goes through
        ``raise(SIGABRT)``, keeps ``raise`` and the ``_kill``/``_getpid`` calls
        it needs out of the image.
 

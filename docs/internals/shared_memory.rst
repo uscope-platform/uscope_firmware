@@ -69,7 +69,8 @@ Mapping (R5)
    ``0x40000``–``0x80000000``. Otherwise it returns ``-1`` and changes
    nothing.
 #. Picks an MPU region: the first free one (``Xil_GetNextMPURegion()``, so
-   10 after ``Init_MPU()``) the first time; afterwards the same one, disabled
+   9 after ``Init_MPU()``'s nine, or 10 if the core has a DDR carve-out) the
+   first time; afterwards the same one, disabled
    first (``Xil_DisableMPURegionByRegNum()``). Remapping never uses up
    regions.
 #. Programs it with ``Xil_SetMPURegionByRegNum()``:
@@ -79,8 +80,8 @@ Mapping (R5)
       NORM_SHARED_NCACHE | PRIV_RW_USER_RW | EXECUTE_NEVER
 
    Normal memory, not cacheable, shareable, readable and writable, never
-   executed. Its number is higher than the DDR region's, so it overrides that
-   region's write-back caching for the window's addresses.
+   executed. DDR is otherwise not mapped (see :doc:`memory`): this region is
+   what makes the window, and only the window, reachable.
 
 Because both sides map the window uncached, plain loads and stores through
 ``volatile`` pointers see each other's data, with no cache maintenance.
@@ -319,7 +320,7 @@ Core start (module already loaded)
                                                              (not passed to userspace)
                          doorbell
                          shm_mailbox_check() -> 1
-                           shm_init(addr, size): MPU region 10
+                           shm_init(addr, size): MPU region 9
                          on_window handler
                          (no reply)
                          ... wait for requests

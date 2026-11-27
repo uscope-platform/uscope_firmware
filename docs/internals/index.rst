@@ -15,6 +15,7 @@ skeleton without any application, and the exact values move as code is added.
    runtime
    startup
    memory
+   crashes
    interrupts
    shared_memory
    event_loop

@@ -36,7 +36,8 @@ them on this silicon.
      - ``XExc_VectorTable``, its default handlers and
        ``Xil_ExceptionRegisterHandler()``.
    * - ``mpu_r5.c``
-     - ``Init_MPU()``: the MPU region table for the ZynqMP memory map.
+     - ``Init_MPU()``: the MPU region table. Its table is rewritten for this
+       firmware (see :doc:`memory`); the helpers are the BSP's.
    * - ``xil_mpu_r5.c``
      - MPU region management at run time (``Xil_SetMPURegionByRegNum()``
        and friends), used by the shared memory driver.
@@ -105,8 +106,8 @@ rather than of the access value stored in it.
 ``r5_config.h``
 ~~~~~~~~~~~~~~~
 
-The hand-written replacement defines the only four macros the remaining code
-tests; everything else it checks belongs to other CPUs or optional BSP
+The hand-written replacement defines the only two macros the remaining code
+needs; everything else it checks belongs to other CPUs or optional BSP
 features and stays undefined.
 
 .. list-table::
@@ -126,13 +127,6 @@ features and stays undefined.
      - Bit 0 clear: the core does **not** touch the RPU control registers in
        the low-power domain (``RPU_GLBL_CNTL``, ``RPU_n_CFG``,
        ``RPU_n_PWRCTL``). See below.
-   * - ``XPAR_PSU_R5_DDR_0_LOW_ADDR``
-     - ``0x00100000``
-     - Start of DDR for ``Init_MPU()``.
-   * - ``XPAR_PSU_R5_DDR_0_HIGH_ADDR``
-     - ``0x7FFFFFFF``
-     - End of DDR for ``Init_MPU()``: all of DDR_LOW, the only DDR the R5 can
-       address.
 
 With bit 0 of ``PROCESSOR_ACCESS_VALUE`` set, the BSP would:
 
@@ -168,7 +162,7 @@ ELF entry point must be 0.
 
        reset [label="reset vector, 0x0\n(_vector_table)", shape=ellipse];
        boot [label="_boot (boot.S)\nstacks, FPU, caches off, ECC,\ncache invalidate"];
-       mpu [label="Init_MPU() (mpu_r5.c)\n10 regions"];
+       mpu [label="Init_MPU() (mpu_r5.c)\n9 regions"];
        boot2 [label="boot.S\nbranch prediction, caches + MPU on,\nLOVEC, async aborts"];
        startup [label="_startup (xil-crt0.S)"];
        cpuinit [label="__cpu_init (cpu_init.S)\nfault registers, cycle counter"];
@@ -260,7 +254,9 @@ reset, loads ``_boot``.
    invalidated, between ``dsb`` and ``isb``. The caches hold garbage after
    reset and must not be enabled before this.
 #. **Lockstep fault log and VINITHI**: skipped, see ``r5_config.h`` above.
-#. **MPU table.** ``bl Init_MPU``, in C (see :doc:`memory` for the regions).
+#. **MPU table.** ``bl Init_MPU``, in C. The firmware replaced the BSP's
+   table with its own, which maps only what the firmware uses (see
+   :doc:`memory` for the regions and why).
    It lives in the ``.boot`` section, next to ``_boot``.
 #. **ACTLR again**: return stack and normal branch prediction back on
    (``RSDIS`` and ``BP`` cleared), and ``DBWR`` (bit 14) set, which disables
@@ -351,16 +347,12 @@ The vector table's handlers, in ``asm_vectors.S``:
 
 Each C entry point in ``vectors.c`` calls the handler registered for that
 exception in ``XExc_VectorTable`` (``xil_exception.c``), with the data
-pointer registered with it. Only the IRQ entry is ever replaced, by the
-interrupt controller driver (:doc:`interrupts`). The defaults:
+pointer registered with it. The BSP's defaults loop forever, silently. The
+firmware replaces all of them before ``main()``:
 
-* undefined instruction, prefetch abort and data abort: print the fault in a
-  debug build (``DEBUG`` defined, which it is not) and then **loop forever**;
-* SVC, FIQ and the rest: ``Xil_ExceptionNullHandler``, which also loops
-  forever.
-
-A fault therefore stops the core silently: Linux only notices that it no
-longer answers doorbells (see :doc:`limitations`).
+* IRQ: the interrupt controller's dispatcher (:doc:`interrupts`);
+* undefined instruction, prefetch abort, data abort, SVC and FIQ: the
+  handlers in ``panic.c``, which stop the core and record why (:doc:`crashes`).
 
 ``IRQHandler`` saves ``r0``–``r3``, ``r12`` and ``lr``, plus the FPU's
 caller-saved registers ``d0``–``d7``, ``FPSCR`` and ``FPEXC``, so interrupt

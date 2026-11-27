@@ -20,6 +20,9 @@ Features
 * **Runs entirely from TCM.** Code sits in the core's ATCM, data and stacks in
   its BTCM. Nothing is placed in DDR, so nothing competes with Linux for
   memory.
+* **Fenced in.** The MPU maps only what the firmware uses: its own TCM, the
+  peripherals and its shared memory window. A bug on the R5 faults and is
+  reported; it cannot corrupt Linux's memory or the secure firmware.
 * **Builds anywhere.** Any ``arm-none-eabi`` GCC that ships newlib will do,
   the Vitis toolchain included, through CMake, from the command line or any
   CMake-aware IDE. The configuration is a single hand-written header, so

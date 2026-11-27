@@ -49,12 +49,14 @@ Linker scripts
      MEMORY
      {
          ATCM (rwx) : ORIGIN = 0x00000000, LENGTH = 64K
-         BTCM (rw)  : ORIGIN = 0x00020000, LENGTH = 64K - 12
+         BTCM (rw)  : ORIGIN = 0x00020000, LENGTH = 64K - 12 - 32
+         CRASH (rw) : ORIGIN = 0x00020000 + 64K - 12 - 32, LENGTH = 32
          MAILBOX (rw) : ORIGIN = 0x00020000 + 64K - 12, LENGTH = 12
      }
 
      REGION_ALIAS("REGION_CODE", ATCM);
      REGION_ALIAS("REGION_DATA", BTCM);
+     REGION_ALIAS("REGION_CRASH", CRASH);
      REGION_ALIAS("REGION_MAILBOX", MAILBOX);
 
      INCLUDE r5_sections.ld
@@ -63,7 +65,7 @@ Linker scripts
   core's global addresses. They are separate so that the cores can diverge
   (a core-specific region, a different split of TCM) without touching the
   other.
-* ``r5_sections.ld``, the section layout, written against the three region
+* ``r5_sections.ld``, the section layout, written against the four region
   aliases rather than the regions themselves. It is derived from the
   linker script Vitis generates for the R5 (MIT), with every DDR placement
   moved into TCM and the sections of other architectures removed
@@ -106,6 +108,10 @@ Section placement
    * - ``.preinit_array``, ``.init_array``, ``.fini_array``
      - CODE
      - Constructor and destructor tables, run by ``__libc_init_array``.
+   * - ``.stack``
+     - DATA
+     - All six mode stacks, ``NOLOAD``, first in BTCM: the System stack's
+       bottom is the start of BTCM (see "The stacks" below).
    * - ``.data``
      - DATA
      - Initialised variables. Loaded in place by remoteproc: no copy at
@@ -113,9 +119,9 @@ Section placement
    * - ``.sbss``, ``.bss``
      - DATA
      - Zero-initialised variables, ``NOLOAD``, cleared by ``xil-crt0.S``.
-   * - ``.stack``
-     - DATA
-     - All six mode stacks, ``NOLOAD``.
+   * - ``.crash_record``
+     - CRASH
+     - The crash record, ``NOLOAD``, see :doc:`crashes`.
    * - ``.shm_mailbox``
      - MAILBOX
      - The shared memory mailbox, ``NOLOAD``, see :doc:`shared_memory`.
@@ -127,29 +133,44 @@ The resulting map of the skeleton's R5_0 image:
 
 .. code-block:: text
 
-   ATCM  0x00000  .vectors      0x408   vector table, _boot (0x3c), Init_MPU
-         0x00408  .bootdata     0x180
-         0x00588  .text         0xa1c   _startup, __cpu_init, main, ...
-         0x00fa4  .note.gnu.build-id
-         0x00fc8  .init, .fini
-         0x00fe0  .rodata       0x380
-         0x01360  .eh_frame, .init_array, .fini_array
-         ...      free (about 59 KiB)
+   ATCM  0x00000  .vectors      0x400   vector table, _boot (0x3c), Init_MPU
+         0x00400  .bootdata     0x180
+         0x00580  .text         0xe64   _startup, __cpu_init, main, panic, ...
+         0x013e4  .note.gnu.build-id
+         0x01408  .init, .fini
+         0x01420  .rodata       0x308
+         0x01728  .ARM.exidx, .eh_frame, .init_array, .fini_array
+         ...      free (about 58 KiB)
 
-   BTCM  0x20000  .data         0x040
-         0x20040  .bss          0x9ac   (2 KiB of it is the GIC handler table)
-         0x209f0  .stack                _stack_end
-         0x229f0                        __stack             (System, 8 KiB)
-         0x22df0                        __irq_stack         (1 KiB)
-         0x235f0                        __supervisor_stack  (2 KiB)
-         0x239f0                        __abort_stack       (1 KiB)
-         0x23df0                        __fiq_stack         (1 KiB)
-         0x241f0                        __undef_stack       (1 KiB)
+   (0x10000 - 0x1ffff: not mapped; the System stack's guard)
+
+   BTCM  0x20000  .stack                _stack_end          (bottom of the System stack)
+         0x22000                        __stack             (System, 8 KiB)
+         0x22400                        __irq_stack         (1 KiB)
+         0x22c00                        __supervisor_stack  (2 KiB)
+         0x23000                        __abort_stack       (1 KiB)
+         0x23400                        __fiq_stack         (1 KiB)
+         0x23800                        __undef_stack       (1 KiB)
+         0x23800  .data         0x03c
+         0x2383c  .bss          0x8d4   (2 KiB of it is the GIC handler table)
          ...      free (about 47 KiB)
+         0x2ffd4  .crash_record 32 bytes
          0x2fff4  .shm_mailbox  12 bytes
 
 Each ``__*_stack`` symbol is the *top* of its stack; stacks grow down towards
 the previous symbol.
+
+The stacks
+~~~~~~~~~~
+
+The stacks come first in BTCM, with the System stack, which ``main()`` and
+everything it calls use, at the bottom: ``_stack_end`` is ``0x20000``, the
+start of BTCM, and an assertion in ``r5_sections.ld`` keeps it there. Below
+it are the 64 KiB between ATCM and BTCM, which the MPU does not map (see
+"The MPU"). So the System stack's guard is the whole hole: the first write
+past its bottom faults, whatever the size of the stack frame, and nothing of
+the firmware's is overwritten first (see :doc:`crashes`). The other mode
+stacks sit above it, unguarded.
 
 Stack sizes
 ~~~~~~~~~~~
@@ -174,17 +195,21 @@ There is no heap: the firmware does not allocate memory at run time (see
 Program headers
 ~~~~~~~~~~~~~~~
 
-The linker emits three ``LOAD`` segments, which is what remoteproc acts on:
+The linker emits four ``LOAD`` segments, which is what remoteproc acts on:
 
 .. code-block:: text
 
    Type  Offset    VirtAddr    FileSiz  MemSiz   Flg
-   LOAD  0x001000  0x00000000  0x0136c  0x0136c  RWE    ATCM: code and constants
-   LOAD  0x003000  0x00020000  0x00040  0x041f0  RW     BTCM: .data + .bss, stacks
+   LOAD  0x001000  0x00000000  0x01740  0x01740  RWE    ATCM: code and constants
+   LOAD  0x003000  0x00020000  0x0383c  0x04110  RW     BTCM: stacks, .data, .bss
+   LOAD  0x000fd4  0x0002ffd4  0x00000  0x00020  RW     the crash record
    LOAD  0x000ff4  0x0002fff4  0x00000  0x0000c  RW     the mailbox
 
 remoteproc copies each segment's file contents to its address and zeroes the
-rest of its memory size. So ``.bss``, the stacks and the mailbox are
+rest of its memory size. The stacks come before ``.data`` in the BTCM
+segment, so the ELF file carries them as 14 KiB of zeros; that only makes the
+file larger. So ``.bss``, the stacks, the crash record and the
+mailbox are
 zeroed at load, before the core starts. The firmware does not rely on that:
 ``xil-crt0.S`` clears ``.bss`` itself, and the mailbox is initialised
 explicitly.
@@ -260,8 +285,18 @@ unit** gives each address range its memory type, cacheability, shareability
 and access rights. It has 16 regions; where regions overlap, the one with the
 **higher number wins**.
 
-``Init_MPU()`` (``mpu_r5.c``) programs 10 of them at boot, from the ZynqMP
-memory map and the DDR range in ``r5_config.h``:
+The firmware maps **only what it uses**. Anything else, DDR in particular,
+is not mapped, and the boot code leaves the background region disabled
+(``SCTLR.BR`` = 0), so any access outside the map is an abort, caught by
+``panic()`` (:doc:`crashes`). A bug on the R5, a wild pointer or an
+overflowing stack, cannot reach Linux's memory, the secure firmware or the
+other core.
+
+That is a departure from the BSP. Its ``Init_MPU()`` mapped all of DDR_LOW as
+normal read/write memory, plus OCM, QSPI, PCIe and CoreSight. During
+development, an overflowing stack ran past the end of BTCM into Linux's DDR
+and then through the core's own code, and Linux itself hung. The table in
+``Init_MPU()`` (``mpu_r5.c``) is the firmware's own:
 
 .. list-table::
    :header-rows: 1
@@ -274,70 +309,102 @@ memory map and the DDR range in ``r5_config.h``:
      - What
    * - 0
      - ``0x00000000``
-     - 2 GiB
-     - normal, write-back, write-allocate, not shared
-     - DDR_LOW (and the TCM addresses, which TCM serves regardless)
+     - 64 KiB
+     - normal, write-back, write-allocate
+     - ATCM: code and constants
    * - 1
+     - ``0x00020000``
+     - 64 KiB
+     - normal, write-back, write-allocate, execute-never
+     - BTCM: stacks, data. Execute-never: nothing runs from it
+   * - 2
      - ``0x80000000``
      - 1 GiB
-     - strongly ordered
+     - strongly ordered, execute-never
      - PL: LPD-PL (512 MiB), FPD-PL HPM0 and HPM1 (256 MiB each)
-   * - 2
-     - ``0xC0000000``
-     - 512 MiB
-     - device
-     - QSPI linear
    * - 3
-     - ``0xE0000000``
-     - 256 MiB
-     - device
-     - PCIe low
-   * - 4
-     - ``0xF8000000``
-     - 16 MiB
-     - device
-     - CoreSight STM
-   * - 5
      - ``0xF9000000``
      - 1 MiB
-     - device
+     - device, execute-never
      - RPU GIC
-   * - 6
+   * - 4
      - ``0xFD000000``
      - 16 MiB
-     - device
+     - device, execute-never
      - FPD peripherals
-   * - 7
+   * - 5
      - ``0xFE000000``
      - 16 MiB
-     - device
+     - device, execute-never
      - upper LPD peripherals
-   * - 8
+   * - 6
      - ``0xFF000000``
      - 16 MiB
-     - device
-     - lower LPD peripherals, CSU, PMU, TCM (global), IPI
-   * - 9
+     - device, execute-never
+     - lower LPD peripherals: IPI, timers, CAN, CSU, PMU...
+   * - 7
+     - ``0xFFE00000``
+     - 1 MiB
+     - **no access**
+     - both RPU cores' TCM through their global addresses
+   * - 8
      - ``0xFFFC0000``
      - 256 KiB
+     - **no access**
+     - OCM, where the secure firmware (ATF) runs
+   * - (9)
+     - ``__r5_ddr_start``
+     - ``__r5_ddr_size``
      - normal, write-back, write-allocate
-     - OCM
-   * - 10
+     - the core's own DDR carve-out, only if its linker script defines one
+       (below)
+   * - 9 or 10
      - the window
      - window size
      - normal, **non-cacheable**, shared, execute-never
      - shared memory window, added at run time (:doc:`shared_memory`)
 
-All regions give full access to privileged and user code.
+All regions give full access to privileged and user code. Regions 7 and 8 are
+inside region 6 and override it, being numbered higher.
 
-The DDR region is sized from ``r5_config.h``: ``0x7FFFFFFF - 0x00100000 + 1``
-rounds up to a 2 GiB region. Because the configured DDR starts at
-``0x00100000`` (the BSP's convention for "DDR is mapped at 0"), the region is
-placed at 0 and covers the TCM addresses too; TCM accesses are served by TCM
-whatever the MPU says.
+ATCM and BTCM are mapped exactly, as two 64 KiB regions rather than one
+region over both. The R5's addresses between and above them
+(``0x10000``–``0x1FFFF``, ``0x30000`` up) are not TCM: they would reach DDR.
 
-The six free regions (10–15) are for the firmware. The shared memory driver
-takes one, and reuses it when the window moves.
+Of the 16 regions, 9 are used at boot and the window takes the next, leaving
+six free (five with a DDR carve-out).
+
+A DDR carve-out
+~~~~~~~~~~~~~~~
+
+A core can be given private DDR for code or data that does not fit in TCM: a
+``reserved-memory`` region with ``no-map``, given to the core in the device
+tree as its remoteproc ``memory-region``. R5_1 already has one, ``rproc1``,
+8 MiB at ``0x0A000000`` (``uscope_r5_1.dtsi`` in ``meta-uscope-k26``); the
+generated tree gives R5_0 ``rproc0``, 384 KiB at ``0x09800000``.
+
+To use one, the core's linker script (``r5_0.ld`` or ``r5_1.ld``) gets a
+memory region for it, the sections to place there, and two symbols:
+
+.. code-block:: text
+
+   MEMORY
+   {
+       ...
+       DDR (rwx) : ORIGIN = 0x0A000000, LENGTH = 8M
+   }
+
+   __r5_ddr_start = ORIGIN(DDR);
+   __r5_ddr_size  = LENGTH(DDR);
+
+``Init_MPU()`` reads the two symbols (declared weak, so they are 0 when a
+script does not define them) and maps the carve-out as normal cached
+memory: it is the core's alone, so no cache maintenance is needed. It must be
+one MPU region, a power of two aligned to its size: 8 MiB at ``0x0A000000``
+is; R5_0's 384 KiB is not, and would be mapped as a 512 KiB region over
+memory it does not own, or need a device tree change. remoteproc loads the
+DDR sections into the carve-out from the ELF like any other segment. The
+vector table and boot code stay in ATCM: the core always boots from 0.
 
 Region sizes are powers of two from 32 bytes to 4 GiB, and a region's base
 must be aligned to its size. That constraint is why the shared memory window
@@ -347,15 +414,15 @@ Caches
 ------
 
 The R5 has separate 32 KiB instruction and data caches with 32-byte lines.
-They are invalidated and enabled by ``boot.S`` (see :doc:`startup`) and from
-then on apply to every **normal cacheable** region above: DDR and OCM. TCM is
-never cached, and device and strongly ordered regions are not either.
+They are invalidated and enabled by ``boot.S`` (see :doc:`startup`). TCM is
+never cached, and device and strongly ordered regions are not either, so
+today the caches only matter for a DDR carve-out, if a core has one.
 
-The R5's caches are **not coherent** with the APU's. Data the R5 reads from
-cacheable DDR may be a stale copy, and data it writes may sit in its cache
-where Linux cannot see it. The firmware avoids the problem by never touching
-cacheable DDR: code and data are in TCM, and the shared memory window gets its
-own non-cacheable region. Code that does use cacheable DDR must maintain the
-cache by hand, with ``Xil_DCacheInvalidateRange()`` before reading what Linux
-wrote and ``Xil_DCacheFlushRange()`` before telling Linux about what it wrote,
-on 32-byte aligned buffers.
+The R5's caches are **not coherent** with the APU's: data the R5 reads from
+cached DDR may be a stale copy, and data it writes may sit in its cache where
+Linux cannot see it. That is why the shared memory window is mapped
+non-cacheable, and why a carve-out, which is cached, must stay private to its
+core. Should cached memory ever be shared with Linux, it needs cache
+maintenance by hand: ``Xil_DCacheInvalidateRange()`` before reading what
+Linux wrote, ``Xil_DCacheFlushRange()`` before telling Linux about what the
+R5 wrote, on 32-byte aligned buffers.

@@ -15,11 +15,16 @@ Module reload runs a request on the freed window
    period as a check-in. Until then, stop the cores before reloading the
    module.
 
-Faults stop the core silently
-   Undefined instructions, aborts, SVCs and FIQs end in the BSP's handlers,
-   which loop forever. Linux only notices that the core stopped answering. A
-   fault record written to the mailbox or the window, followed by a doorbell,
-   would make faults visible.
+No doorbell on a crash
+   ``panic()`` records why the core stopped (:doc:`crashes`) but does not ring
+   Linux: a doorbell would look like the answer to a pending request. Linux
+   learns of a crash by timing out, then reads the crash record or the log.
+
+Only the System stack is guarded
+   The unmapped memory below BTCM catches the System stack overflowing. The
+   IRQ, Supervisor, Abort, FIQ and Undefined stacks sit above it, unguarded:
+   an IRQ handler overflowing its 1 KiB stack runs into the top of the System
+   stack unnoticed.
 
 Parsing floating point stops the core
    ``strtod``, ``atof`` and ``scanf("%f")`` use newlib's number conversion,
@@ -45,10 +50,11 @@ Split mode only
    addresses, and runs one image on both cores. The linker scripts, the
    mailbox addresses and the per-core IPI channels all assume split mode.
 
-Cacheable DDR is incoherent
-   The MPU maps all of DDR_LOW write-back cacheable. The firmware itself never
-   touches DDR outside the window, but application code that does must
-   maintain the cache by hand (see :doc:`memory`).
+Peripheral registers are wide open
+   The MPU keeps the R5 out of DDR, OCM and the other core's TCM, but maps all
+   FPD and LPD peripheral registers, clock and reset controllers included: a
+   bug writing there can still disturb the rest of the system. They are
+   mapped whole so drivers (CAN, timers...) need no MPU change.
 
 Design decisions
 ----------------

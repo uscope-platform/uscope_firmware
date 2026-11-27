@@ -88,7 +88,9 @@ cmake --build --preset r5 --target docs     # -> build/docs/index.html
 - `src/hal/`: register-level drivers (C): GIC, IPI doorbell, shared memory
   window and mailbox
 - `src/runtime/`: C library and C++ runtime support. No allocation at run
-  time: allocating code fails to link, and there is no heap
+  time: allocating code fails to link, and there is no heap. `panic()`: every
+  fatal error, a System stack overflow included, stops the core and leaves a
+  crash record and a log report
 - `src/init/`: CPU startup, vectors, MPU and cache code, from the Xilinx
   standalone BSP (MIT), configured by hand through `r5_config.h`
 - `Includes/`: headers for the above, plus `r5_config.h`, the hand-written
