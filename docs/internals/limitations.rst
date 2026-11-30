@@ -51,9 +51,10 @@ Split mode only
    mailbox addresses and the per-core IPI channels all assume split mode.
 
 Peripheral registers are wide open
-   The MPU keeps the R5 out of DDR, OCM and the other core's TCM, but maps all
-   FPD and LPD peripheral registers, clock and reset controllers included: a
-   bug writing there can still disturb the rest of the system. They are
+   The MPU keeps the R5 out of DDR (except the shared memory window and,
+   with ``R5_DDR=ON``, its own carve-out), OCM and the other core's TCM, but
+   maps all FPD and LPD peripheral registers, clock and reset controllers
+   included: a bug writing there can still disturb the rest of the system. They are
    mapped whole so drivers (CAN, timers...) need no MPU change.
 
 Design decisions

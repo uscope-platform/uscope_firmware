@@ -30,6 +30,15 @@ core number.
 
 The `r5-nano` preset links newlib-nano instead (`build-nano/`).
 
+By default the whole program runs from the core's TCM (64 KiB code, 64 KiB
+data and stacks). The `r5-ddr` preset (`-DR5_DDR=ON`, `build-ddr/`) puts code
+and data in the core's 8 MB DDR carve-out instead: `0x09800000` for R5_0,
+`0x0A000000` for R5_1. Only the vectors, boot code, stacks and what is marked
+`TCM_CODE` / `TCM_DATA` (`src/hal/tcm.h`) stay in TCM. This build needs those
+carve-outs in the device tree, as `no-map` `reserved-memory` regions listed
+in each core's remoteproc `memory-region`; without them remoteproc cannot
+load the DDR segments. See `docs/internals/memory.rst`.
+
 The configure step prints the compiler, the newlib version and the library
 variant it picked, and stops if the toolchain has no hard-float newlib for the
 R5.
@@ -96,7 +105,9 @@ cmake --build --preset r5 --target docs     # -> build/docs/index.html
 - `Includes/`: headers for the above, plus `r5_config.h`, the hand-written
   build configuration
 - `linker/`: linker scripts. `r5_0.ld`/`r5_1.ld` hold each core's memory
-  map (its own TCM: code in ATCM, data/stacks in BTCM), and both include
+  map (its own TCM: code in ATCM, data/stacks in BTCM), `r5_0_ddr.ld`/
+  `r5_1_ddr.ld` the same with code and data in the core's DDR carve-out
+  (`R5_DDR=ON`, checked by `r5_ddr_checks.ld`), and all include
   `r5_sections.ld`, the shared section layout
 - `third_party/`: vendored code, unmodified, each with its license and
   provenance. `printf/` is eyalroz/printf v6.4.0 (MIT), behind the standard
