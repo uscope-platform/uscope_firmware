@@ -85,13 +85,14 @@ Source layout
        R5_0's 1 ms tick (:doc:`scheduler`).
    * - ``src/hal/``
      - Drivers: the RPU interrupt controller (``gic``), the core's IPI
-       channel (``ipi``), the shared memory window (``shm``), TTC3 (``ttc``)
-       and FIQ (``fiq``) (:doc:`interrupts`, :doc:`shared_memory`,
-       :doc:`scheduler`).
+       channel (``ipi``), the shared memory window (``shm``), TTC3 (``ttc``),
+       FIQ (``fiq``) and the real time clock (``rtc``) (:doc:`interrupts`,
+       :doc:`shared_memory`, :doc:`scheduler`).
    * - ``src/regs/``
-     - Register maps, namespace ``uscope::regs``: ``ttc.hpp`` and ``ipi.hpp``,
-       with registers as named bitfields checked against the reference
-       manual at compile time, on the building blocks of ``reg.hpp``.
+     - Register maps, namespace ``uscope::regs``: ``ttc.hpp``, ``ipi.hpp``
+       and ``rtc.hpp``, with registers as named bitfields checked against
+       the reference manual at compile time, on the building blocks of
+       ``reg.hpp``.
    * - ``src/runtime/``
      - C library and C++ runtime support: no allocation at run time
        (:doc:`runtime`).

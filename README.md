@@ -96,8 +96,8 @@ cmake --build --preset r5 --target docs     # -> build/docs/index.html
   interrupt setup, the IPI messages and the shared memory window, and
   `Scheduler`, the periodic tasks
 - `src/hal/`: drivers: GIC, IPI messages, shared memory window, TTC3 (tick
-  and timestamp), FIQ
-- `src/regs/`: register maps (`uscope::regs`) for TTC and IPI, with a named
+  and timestamp), FIQ, the RTC (`time()`)
+- `src/regs/`: register maps (`uscope::regs`) for TTC, IPI and RTC, with a named
   bitfield per bit, checked against the reference manual at compile time
 - `src/runtime/`: C library and C++ runtime support. No allocation at run
   time: allocating code fails to link. `panic()` stops the core on any fatal

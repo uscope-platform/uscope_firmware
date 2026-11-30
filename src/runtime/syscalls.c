@@ -13,17 +13,20 @@
  * raise() and the _kill/_getpid stubs it needs out of the image; defining
  * exit() keeps out newlib's exit-time stdio cleanup.
  *
- * Not here yet: _gettimeofday and _times (time(), clock()) need a time
- * source; until then libnosys's stubs fail them.
+ * _gettimeofday (time(), gettimeofday()) reads the real time clock Linux
+ * keeps, to the second (rtc.h). _times (clock()) is not here: libnosys's
+ * stub fails it.
  */
 
 #include <errno.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include "panic.h"
+#include "rtc.h"
 #include "shm.h"
 
 int _write(int fd, const void *buf, size_t len)
@@ -96,4 +99,15 @@ __attribute__((noreturn)) void exit(int status)
 __attribute__((noreturn)) void abort(void)
 {
     panic_from(PANIC_ABORT, (uintptr_t)__builtin_return_address(0), NULL);
+}
+
+/* Wall-clock time, whole seconds: the RTC has no finer resolution */
+int _gettimeofday(struct timeval *tv, void *tz)
+{
+    (void)tz;
+    if (tv) {
+        tv->tv_sec = (time_t)rtc_seconds();
+        tv->tv_usec = 0;
+    }
+    return 0;
 }

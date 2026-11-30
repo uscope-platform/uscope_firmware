@@ -99,7 +99,7 @@ System calls
 newlib needs a handful of system calls (``_write``, ``_read``, ``_sbrk``,
 ``_close``...) that a bare-metal program has to supply. ``src/runtime``
 provides them (see :doc:`runtime`). ``--specs=nosys.specs`` links
-``libnosys`` for the ones not provided yet (``_gettimeofday``, ``_times``):
+``libnosys`` for the one not provided (``_times``):
 its stubs fail, and the linker warns that they are "not implemented and will
 always fail" if anything uses them.
 

@@ -29,9 +29,10 @@ Parsing floating point stops the core
    ``abort()`` (see :doc:`runtime`). Formatting floating point with
    ``printf`` works.
 
-No time source
-   ``time()``, ``clock()`` and ``gettimeofday()`` fail. Use ``ttc_now()`` on
-   R5_0 for timestamps.
+Wall-clock time to the second only
+   ``time()`` and ``gettimeofday()`` read the RTC Linux keeps: whole seconds,
+   and the time jumps when Linux corrects it. ``clock()`` fails. Use
+   ``ttc_now()`` on R5_0 to measure time.
 
 Logging from the background only
    ``printf`` and friends must not be called from interrupt handlers or

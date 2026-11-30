@@ -148,11 +148,15 @@ stdin, stdout and stderr:
      - ``panic()``: the core stops and records why (:doc:`crashes`).
    * - ``abort()``
      - ``panic()``.
+   * - ``_gettimeofday``
+     - the real time clock Linux keeps (``src/hal/rtc.h``): seconds since
+       1970, UTC, ``tv_usec`` always 0. ``time()`` and ``gettimeofday()``
+       use it.
 
-``_gettimeofday`` and ``_times`` are not provided yet: there is no time
-source. ``--specs=nosys.specs`` still links libnosys for them, so ``time()``
-and ``clock()`` link but return ``-1`` (and the linker warns, if they are
-used).
+The time has one-second resolution and jumps when Linux corrects the clock:
+it is for printing dates. Intervals are measured with ``ttc_now()`` on R5_0
+(:doc:`scheduler`). ``_times`` is not provided: ``clock()`` links to
+libnosys's stub and returns ``-1``.
 
 Formatted output
 ----------------
