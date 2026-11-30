@@ -94,12 +94,7 @@ Or let remoteproc restart a crashed core by itself:
 
    $ echo enabled | sudo tee /sys/class/remoteproc/remoteproc0/recovery
 
-A recovery reloads the image named in
-``/sys/class/remoteproc/remoteproc<n>/firmware``, so that file must still be
-in ``/lib/firmware`` (write it back first if it was removed after loading). If
-the reload fails, the core is left ``offline`` and remoteproc will not start
-it again until Linux reboots. On success the new run gets its window and the
-device works again.
+Either way the new run gets its window and the device works again.
 
 The crash record
 ----------------

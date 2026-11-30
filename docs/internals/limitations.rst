@@ -10,9 +10,7 @@ The window needs the remoteproc hook
 
 A crashed core cannot be stopped
    Once ``ucube_lkm`` has reported a crash, remoteproc refuses ``stop`` for
-   that core: restart it with a recovery, with its firmware file still in
-   ``/lib/firmware``. A recovery that fails leaves the core unusable until
-   Linux reboots (see :doc:`crashes`).
+   that core: restart it with a recovery instead (see :doc:`crashes`).
 
 Only the System stack is guarded
    The unmapped memory below BTCM catches the System stack overflowing. The
