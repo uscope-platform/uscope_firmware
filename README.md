@@ -25,8 +25,7 @@ cmake --build --preset r5
 ```
 
 This builds one firmware per RPU core, `build/uscope_firmware_r5_0.elf` and
-`build/uscope_firmware_r5_1.elf`. Each is compiled with `R5_CORE` set to its
-core number.
+`build/uscope_firmware_r5_1.elf`.
 
 The `r5-nano` preset links newlib-nano instead (`build-nano/`).
 
@@ -36,27 +35,19 @@ and data in the core's 8 MB DDR carve-out instead: `0x09800000` for R5_0,
 `0x0A000000` for R5_1. Only the vectors, boot code, stacks and what is marked
 `TCM_CODE` / `TCM_DATA` (`src/hal/tcm.h`) stay in TCM. This build needs those
 carve-outs in the device tree, as `no-map` `reserved-memory` regions listed
-in each core's remoteproc `memory-region`; without them remoteproc cannot
-load the DDR segments. See `docs/internals/memory.rst`.
-
-The configure step prints the compiler, the newlib version and the library
-variant it picked, and stops if the toolchain has no hard-float newlib for the
-R5.
+in each core's remoteproc `memory-region`. See `docs/internals/memory.rst`.
 
 ### Shared memory
 
-`ucube_lkm` allocates each core's shared memory window when it loads, so the
-firmware learns the address at run time: the module pushes it to the core in
-an IPI message every time remoteproc starts the core, and again when the
-module loads if the core is already running. For that the module needs each
-core's remoteproc node in the uScope device tree node (`ucube,rproc`). See
-`src/hal/ipi.h` for the messages. Nothing needs configuring at build time.
+`ucube_lkm` allocates each core's shared memory window and sends its address
+to the core in an IPI message whenever remoteproc starts it. The module needs
+each core's remoteproc node in the uScope device tree node (`ucube,rproc`).
+Nothing needs configuring at build time.
 
-IPI messages are the management channel (the window, "a request is
-waiting"); the application's own data goes through the window, as
-`ipc_message`s (`src/core/ipc.h`) dispatched by type. Type 0 is a version
-request, answered with the text `main()` sets with `set_version()` or the
-git commit of the build, followed by `(TCM)` or `(DDR)` for where it runs.
+Requests go through the window as `ipc_message`s (`src/core/ipc.h`),
+dispatched by type. Type 0 asks for the version: the text `main()` sets with
+`set_version()` or the git commit of the build, followed by `(TCM)` or
+`(DDR)`.
 
 ### Using a compiler that is not in PATH
 
@@ -86,10 +77,9 @@ your local one).
 
 ## Documentation
 
-`docs/` is a Sphinx site: usage (the shared memory echo example) and a
-detailed internals section (boot sequence, memory map, MPU, interrupts, the
-IPI messages and the shared memory window, the event loop). It needs `sphinx-build`, the
-packages in `docs/requirements.txt` and Graphviz (`dot`):
+`docs/` is a Sphinx site: usage (the echo example, reading the log) and
+internals. It needs `sphinx-build`, the packages in `docs/requirements.txt`
+and Graphviz (`dot`):
 
 ```sh
 cmake --build --preset r5 --target docs     # -> build/docs/index.html
@@ -106,25 +96,17 @@ cmake --build --preset r5 --target docs     # -> build/docs/index.html
   interrupt setup, the IPI messages and the shared memory window, and
   `Scheduler`, the periodic tasks
 - `src/hal/`: drivers: GIC, IPI messages, shared memory window, TTC3 (tick
-  and timestamp)
-- `src/regs/`: register maps (`uscope::regs`), one header per peripheral:
-  register blocks with a named bitfield per bit, addresses and interrupt IDs,
-  checked against the reference manual's offsets and bit positions at compile
-  time
+  and timestamp), FIQ
+- `src/regs/`: register maps (`uscope::regs`) for TTC and IPI, with a named
+  bitfield per bit, checked against the reference manual at compile time
 - `src/runtime/`: C library and C++ runtime support. No allocation at run
-  time: allocating code fails to link, and there is no heap. `panic()`: every
-  fatal error, a System stack overflow included, stops the core and leaves a
-  crash record and a log report
+  time: allocating code fails to link. `panic()` stops the core on any fatal
+  error and leaves a crash record and a log report
 - `src/init/`: CPU startup, vectors, MPU and cache code, from the Xilinx
   standalone BSP (MIT), configured by hand through `r5_config.h`
-- `Includes/`: headers for the above, plus `r5_config.h`, the hand-written
-  build configuration
-- `linker/`: linker scripts. `r5_0.ld`/`r5_1.ld` hold each core's memory
-  map (its own TCM: code in ATCM, data/stacks in BTCM), `r5_0_ddr.ld`/
-  `r5_1_ddr.ld` the same with code and data in the core's DDR carve-out
-  (`R5_DDR=ON`, checked by `r5_ddr_checks.ld`), and all include
-  `r5_sections.ld`, the shared section layout
-- `third_party/`: vendored code, unmodified, each with its license and
-  provenance. `printf/` is eyalroz/printf v6.4.0 (MIT), behind the standard
-  `printf` family in `src/runtime/stdio.c`
-- `cmake/toolchain-r5.cmake`: cross toolchain definition
+- `Includes/`: headers for the above, plus `r5_config.h`
+- `linker/`: linker scripts: one memory map per core, for TCM
+  (`r5_<core>.ld`) or DDR (`r5_<core>_ddr.ld`), and the shared section layout
+  (`r5_sections.ld`)
+- `third_party/`: vendored code, unmodified: eyalroz/printf v6.4.0 (MIT)
+- `cmake/`: cross toolchain definition and the git version script

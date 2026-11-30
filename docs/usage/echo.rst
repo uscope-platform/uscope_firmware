@@ -6,10 +6,6 @@ Linux sends the core an ``ipc_message`` of type ``ECHO_MSG`` carrying a
 hex digits reversed, and the loop rings Linux back. ``0x12345678`` comes back
 as ``0x87654321``.
 
-It exercises every layer: IPI messages in both directions, the window
-push, the non-cacheable mapping of the window on the R5, and the
-event loop's dispatch on message type.
-
 The firmware side
 -----------------
 
@@ -56,31 +52,15 @@ The firmware side
        loop.run();
    }
 
-That is the whole application. The points that matter:
-
-* **One handler per type.** ``on_message`` puts ``echo`` in the loop's
-  table for ``ECHO_MSG``. A request of any other type is answered by the
-  loop with ``IPC_MSG_ERROR`` (see :doc:`../internals/event_loop`).
-* **The reply goes over the request.** ``echo`` leaves ``message_type`` and
-  ``message_size`` as they are and rewrites the one data word. A handler
-  with a longer or shorter reply sets ``message_size``, up to the
-  ``capacity`` it is given (unused here, so unnamed).
-* **A robust handler checks the size.** ``echo`` trusts that the request
-  carries at least one word; one that cannot trust its sender checks
-  ``msg.message_size`` first. The loop has already checked that the size
-  fits in the window.
-* **``volatile``.** The window is memory Linux writes behind the compiler's
-  back. Every access must really happen, in program order, so the reference is
-  ``volatile``.
-* **The answer is the doorbell.** When ``echo`` returns, the loop rings
-  Linux. Its ``dsb`` makes sure the reply has reached memory before the
-  doorbell does, so Linux never reads a stale answer.
-* **The context pointer.** The last parameter, ``void *``, is the ``ctx``
-  passed to ``on_message`` (``nullptr`` by default), for handlers that need
-  state.
-* **Time.** The handler runs in the main loop, not in the interrupt,
-  with IRQs enabled. It may take as long as it needs; messages that arrive
-  meanwhile are queued and served afterwards.
+* A request of any other type is answered by the loop with
+  ``IPC_MSG_ERROR`` (see :doc:`../internals/event_loop`).
+* The reply goes over the request: ``echo`` keeps ``message_type`` and
+  ``message_size`` and rewrites the data word. A handler with a different
+  reply sets ``message_size``, up to the ``capacity`` it is given.
+* A handler that cannot trust its sender checks ``msg.message_size`` first.
+* The window is ``volatile``: Linux writes it behind the compiler's back.
+* The handler runs in the event loop, with IRQs enabled, so it may take its
+  time. When it returns, the loop rings Linux.
 
 The Linux side
 --------------
@@ -119,9 +99,7 @@ for each core:
    else
        printf("0x%08x -> 0x%08x\n", in, m->message_data[0]);
 
-* ``mmap`` maps the core's window; the kernel maps it uncached on the Linux
-  side too (it is a ``dma_alloc_coherent`` buffer).
-* ``ioctl(IOCTL_RING_RPU)`` (``4``) sends the core a doorbell message.
+* ``ioctl(IOCTL_RING_RPU)`` (``4``) sends the core a doorbell.
 * ``poll`` returns when the core rings back; ``read`` returns, as a
   ``uint32_t``, how many doorbells arrived since the last ``read``.
 
@@ -182,9 +160,8 @@ Running it
       $ ./shm_echo 0xDEADBEBE 1
       0xdeadbebe -> 0xebebdaed
 
-   ``version`` asks a core what it runs (type 0, answered by the event loop
-   of any firmware): the application's version text, or the git commit it
-   was built from, and whether the image runs from TCM or DDR:
+   ``version`` asks a core what it runs: the application's version text or
+   the git commit, and whether it runs from TCM or DDR:
 
    .. code-block:: console
 
@@ -202,11 +179,8 @@ Running it
 Checking the window
 -------------------
 
-``ucube_lkm`` pushes each core its window in an IPI message whenever
-remoteproc starts the core (see :doc:`../internals/shared_memory`). Once the
-firmware has mapped it, it writes the log header at the start of the
-window's last 8 KiB, so the magic there shows the firmware got the right
-window:
+Once the firmware has mapped its window, it writes the log header at the
+start of the window's last 8 KiB:
 
 .. code-block:: console
 
@@ -216,11 +190,6 @@ window:
    1048576
    $ sudo devmem2 0x4b3fe000 w       # 0x4b300000 + 1 MiB - 8 KiB
    0x4b3fe000: 0x474f4c55            # "ULOG": the firmware mapped this window
-
-The last message Linux sent the core is still in its IPI buffer,
-``0xFF990600`` for R5_0 and ``0xFF990640`` for R5_1: ``0x55490002`` followed
-by the address and size if it was the window, ``0x55490001`` if it was a
-request.
 
 When it goes wrong
 ------------------
@@ -236,10 +205,9 @@ When it goes wrong
 
 The answer is the number unchanged
    The core answered without running the handler: it has no usable window.
-   Check the log magic as above, and ``dmesg`` for ``ucube_lkm`` warnings: a
-   missing ``ucube,rproc`` in the device tree means a core started after the
-   module loaded never got its window.
+   Check the log magic as above, and ``dmesg`` for ``ucube_lkm`` warnings
+   (a missing ``ucube,rproc`` in the device tree, see
+   :doc:`../internals/shared_memory`).
 
 ``failed to set RPU Boot address`` when starting the core
-   The ELF entry point is not 0. The linker script sets it to the vector
-   table; see :ref:`entry-point`.
+   The ELF entry point is not 0 (see :ref:`entry-point`).

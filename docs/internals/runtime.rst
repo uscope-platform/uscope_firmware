@@ -2,16 +2,15 @@ C library and runtime
 =====================
 
 The firmware links newlib and parts of the C++ runtime from the toolchain
-(see :doc:`build`). ``src/runtime`` adapts them to the firmware's rules. So
-far there is one rule: **no memory allocation at run time**.
+(see :doc:`build`). ``src/runtime`` adapts them to the firmware's one rule:
+**no memory allocation at run time**.
 
 No allocation at run time
 -------------------------
 
 Every object has a fixed place, decided at link time: in ``.data``,
-``.bss``, or on a stack. There is no heap. Memory use is then known from the
-map file alone, nothing can fragment or run out while the core runs, and
-the allocator's code and data stay out of TCM.
+``.bss``, or on a stack. There is no heap. Memory use is known from the map
+file, and nothing can fragment or run out while the core runs.
 
 The rule is enforced in three layers.
 
@@ -25,9 +24,9 @@ call that survives compilation fails the link at the call site:
 
 .. code-block:: text
 
-   main.cpp.obj: in function `setup()':
-   main.cpp:(.text._Z5setupv+0x8): undefined reference to `__wrap__Znwj'
-   main.cpp:(.text._Z5setupv+0x20): undefined reference to `__wrap_malloc'
+   r5_0.cpp.obj: in function `setup()':
+   r5_0.cpp:(.text._Z5setupv+0x8): undefined reference to `__wrap__Znwj'
+   r5_0.cpp:(.text._Z5setupv+0x20): undefined reference to `__wrap_malloc'
 
 The wrapped symbols, from ``R5_NO_ALLOC_SYMBOLS`` in ``CMakeLists.txt``:
 
@@ -86,10 +85,6 @@ defines them:
    * - ``_free_r``, ``free``
      - do nothing
 
-Because the firmware defines them, newlib's allocator (``mallocr.o``) is never
-linked, and with it go its code and the 1 KiB of state it keeps in
-``.data``.
-
 Most of newlib copes with a failed allocation:
 
 * **stdio** allocates a buffer for a stream on first use; when that fails it
@@ -110,8 +105,7 @@ used (see :doc:`limitations`).
 ~~~~~~~~~~~~~~~~~~~
 
 ``_sbrk``, the system call newlib's allocator would grow the heap with,
-always fails with ``ENOMEM``. The linker scripts have no ``.heap`` section;
-the 8 KiB it used to take went back to free BTCM.
+always fails with ``ENOMEM``. The linker scripts have no ``.heap`` section.
 
 ``operator delete``
 ~~~~~~~~~~~~~~~~~~~
@@ -119,40 +113,7 @@ the 8 KiB it used to take went back to free BTCM.
 ``src/runtime/no_alloc_new.cpp`` defines every ``operator delete`` as a
 function that does nothing. They are still needed: a class with a virtual
 destructor gets a *deleting destructor*, which calls ``operator delete``,
-whether or not anything is ever deleted. Without these definitions the C++
-runtime's own ``operator delete`` would be linked, and with it ``free()`` and
-the whole allocator.
-
-What it saves
-~~~~~~~~~~~~~
-
-Measured by linking small test programs against the firmware with and
-without ``src/runtime`` (``text`` is code and constants, in ATCM):
-
-.. list-table::
-   :header-rows: 1
-   :widths: 40 30 30
-
-   * - Program uses
-     - Before
-     - After
-   * - ``printf``
-     - 31.1 KB text, 2.2 KB data
-     - 28.0 KB text, 1.1 KB data
-   * - a class with a virtual destructor
-     - 6.7 KB text, 1.8 KB data
-     - 3.7 KB text, 0.5 KB data
-   * - ``abort()``
-     - 7.1 KB text, 1.8 KB data
-     - 4.2 KB text, 0.7 KB data
-   * - ``new``
-     - 74 KB text: did not fit in ATCM
-     - link error at the call site
-
-The ``new`` case is worth explaining: the C++ runtime's ``operator new``
-throws ``std::bad_alloc`` when memory runs out, so it brings in the whole
-exception runtime, the stack unwinder, the symbol demangler and parts of
-stdio, ``-fno-exceptions`` or not.
+whether or not anything is ever deleted.
 
 System calls
 ------------
@@ -185,15 +146,8 @@ stdin, stdout and stderr:
      - ``1`` for stdin, stdout, stderr.
    * - ``_exit``, ``exit()``
      - ``panic()``: the core stops and records why (:doc:`crashes`).
-       Defining ``exit()`` too keeps newlib's exit-time stdio cleanup out of
-       the image.
    * - ``abort()``
-     - ``panic()``. Replacing newlib's ``abort()``, which goes through
-       ``raise(SIGABRT)``, keeps ``raise`` and the ``_kill``/``_getpid`` calls
-       it needs out of the image.
-
-With these, the base image no longer refers to any libnosys stub, and the
-link prints no "not implemented" warnings.
+     - ``panic()``.
 
 ``_gettimeofday`` and ``_times`` are not provided yet: there is no time
 source. ``--specs=nosys.specs`` still links libnosys for them, so ``time()``
@@ -203,17 +157,11 @@ used).
 Formatted output
 ----------------
 
-newlib's ``printf`` family is not used. It is one large formatter for every
-conversion, built on newlib's ``FILE`` layer, and always brings in its
-floating-point engine, whose conversions cannot work without the allocator.
-Measured, a single ``printf`` costs about 24 KB of code, more than a third of
-ATCM.
-
-Instead, the firmware vendors **eyalroz/printf** (``third_party/printf``,
-v6.4.0, MIT, copied unmodified; provenance in its ``README.md``): a
-standalone implementation that formats into a callback, with no ``FILE``
-layer and no allocation. The whole family, floating point included, costs
-about **6.5 KB**.
+The ``printf`` family is **eyalroz/printf** (``third_party/printf``,
+v6.4.0, MIT, unmodified), not newlib's: it formats into a callback, with no
+``FILE`` layer and no allocation, floating point included, in about 6.5 KB.
+newlib's needs the allocator for floating point and is about four times the
+size.
 
 Configuration
 ~~~~~~~~~~~~~
@@ -253,16 +201,13 @@ defines ``PRINTF_INCLUDE_CONFIG_H=1``:
      - the library keeps its own names (``printf_``, ``vsnprintf_``,
        ``vfctprintf``...); the standard names come from ``stdio.c``
 
-The other options keep upstream's defaults. The configuration was checked
-on the host against a set of format strings (integers, widths and padding,
-``%f``/``%e``/``%g`` with rounding and negatives, ``long long`` extremes).
+The other options keep upstream's defaults.
 
 The standard names
 ~~~~~~~~~~~~~~~~~~
 
 ``src/runtime/stdio.c`` defines the standard functions on top of the
-library. Defining them in the firmware keeps newlib's versions, and with them
-its ``FILE`` layer, out of the image:
+library:
 
 .. list-table::
    :header-rows: 1
@@ -279,13 +224,10 @@ its ``FILE`` layer, out of the image:
    * - ``sprintf``, ``snprintf``, ``vsprintf``, ``vsnprintf``
      - the caller's buffer
 
-``puts``, ``putchar``, ``fputs``, ``fputc`` and ``fwrite`` are there because
-GCC rewrites some calls into them: ``printf("text\n")`` becomes
-``puts("text")``, ``printf("%c", c)`` becomes ``putchar(c)``, and
-``fprintf(f, "text")`` becomes ``fputs`` or ``fwrite``. ``fiprintf`` is what
-``assert()`` calls in a debug build. Other stdio functions (``putc``,
-``fflush``, ``fopen``...) are newlib's, and using them brings its ``FILE``
-layer back.
+GCC rewrites some ``printf`` calls into ``puts``, ``putchar``, ``fputs`` or
+``fwrite``, and ``assert()`` calls ``fiprintf``, hence those. Other stdio
+functions (``putc``, ``fflush``, ``fopen``...) are newlib's and bring in its
+``FILE`` layer.
 
 Formatted output to stdout and stderr is collected in a 64-byte buffer on the
 stack and passed to ``shm_log_write()`` whenever it fills and at the end of

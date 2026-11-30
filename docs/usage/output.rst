@@ -14,22 +14,21 @@ Plain C stdio works:
 
    #include <cstdio>
 
-   void serve(volatile Request &req, void *)
+   void set_gain(volatile ipc_message &msg, std::size_t, void *)
    {
-       printf("request %u\n", static_cast<unsigned>(req.in));
+       printf("gain %lu\n", static_cast<unsigned long>(msg.message_data[0]));
        // ...
    }
 
 * Output appears in the log as soon as the call returns: stdout is
   unbuffered.
 * Write from the background only: the event loop and the handlers it calls.
-  Not from interrupt handlers.
+  Not from interrupt handlers, scheduler tasks or the FIQ handler.
 * Every common conversion works, floating point included (``%f``, ``%e``,
   ``%g``), except ``%n``. ``putc``, ``fflush`` and the rest of stdio are not
   routed to the log (see :doc:`../internals/runtime`).
-* Output written before Linux has announced the window is lost; the log
-  header counts how many bytes.
-* The whole ``printf`` family costs about 6.5 KB of ATCM.
+* Output written before the core has its window is lost; the log header
+  counts how many bytes.
 
 Reading
 -------

@@ -29,12 +29,11 @@ each bank through a global address:
      - ``0xFFEB0000``
      - ``ffe90000.r5f``
 
-TCM is single-cycle memory, separate from the caches. The firmware lives
-entirely in it: code and read-only data in ATCM, everything writable in BTCM.
-Nothing is placed in DDR unless the firmware is built with ``R5_DDR=ON`` (see
-"Code and data in DDR" below). A core's TCM is powered only while remoteproc has
-the core up, which matters to anything Linux does with it (see
-:doc:`shared_memory`).
+TCM is single-cycle memory, separate from the caches. By default the
+firmware lives entirely in it: code and read-only data in ATCM, everything
+writable in BTCM. With ``R5_DDR=ON`` code and data go to DDR instead (see
+"Code and data in DDR" below). A core's TCM is powered only while remoteproc
+has the core up.
 
 Linker scripts
 --------------
@@ -62,21 +61,13 @@ Linker scripts
 
      INCLUDE r5_sections.ld
 
-  The two files are identical apart from their comments, which give each
-  core's global addresses. They are separate so that the cores can diverge
-  (a core-specific region, a different split of TCM) without touching the
-  other.
 * ``r5_0_ddr.ld`` and ``r5_1_ddr.ld``, used instead with ``R5_DDR=ON``:
   the same TCM regions plus the core's DDR carve-out, with ``REGION_CODE``
   and ``REGION_DATA`` in DDR (see "Code and data in DDR" below), and
   ``r5_ddr_checks.ld``, which they include to check that each half is one
   MPU region.
 * ``r5_sections.ld``, the section layout, written against the region
-  aliases rather than the regions themselves. It is derived from the
-  linker script Vitis generates for the R5 (MIT), with every DDR placement
-  moved into TCM and the sections of other architectures removed
-  (``.mmu_tbl``, the MicroBlaze/PowerPC small-data sections ``.sdata2``,
-  ``.sbss2`` and ``_SDA_BASE_``, ``.interp``, ``.fixup``...).
+  aliases rather than the regions themselves.
 
 Section placement
 ~~~~~~~~~~~~~~~~~
@@ -129,50 +120,16 @@ Section placement
      - CRASH
      - The crash record, ``NOLOAD``, see :doc:`crashes`.
 
-``.data`` and ``.bss`` are written while the program runs, but placing them in
-BTCM, not ATCM, keeps them off the instruction fetch path.
-
-The resulting map of the skeleton's R5_0 image:
-
-.. code-block:: text
-
-   ATCM  0x00000  .vectors      0x400   vector table, _boot (0x3c), Init_MPU
-         0x00400  .bootdata     0x180
-         0x00580  .text         0xe64   _startup, __cpu_init, main, panic, ...
-         0x013e4  .note.gnu.build-id
-         0x01408  .init, .fini
-         0x01420  .rodata       0x308
-         0x01728  .ARM.exidx, .eh_frame, .init_array, .fini_array
-         ...      free (about 58 KiB)
-
-   (0x10000 - 0x1ffff: not mapped; the System stack's guard)
-
-   BTCM  0x20000  .stack                _stack_end          (bottom of the System stack)
-         0x22000                        __stack             (System, 8 KiB)
-         0x22400                        __irq_stack         (1 KiB)
-         0x22c00                        __supervisor_stack  (2 KiB)
-         0x23000                        __abort_stack       (1 KiB)
-         0x23400                        __fiq_stack         (1 KiB)
-         0x23800                        __undef_stack       (1 KiB)
-         0x23800  .data         0x0d0
-         0x238d0  .bss          0x8c4   (2 KiB of it is the GIC handler table)
-         ...      free (about 47 KiB)
-         0x2ffe0  .crash_record 32 bytes
-
-Each ``__*_stack`` symbol is the *top* of its stack; stacks grow down towards
-the previous symbol.
-
 The stacks
 ~~~~~~~~~~
 
 The stacks come first in BTCM, with the System stack, which ``main()`` and
 everything it calls use, at the bottom: ``_stack_end`` is ``0x20000``, the
 start of BTCM, and an assertion in ``r5_sections.ld`` keeps it there. Below
-it are the 64 KiB between ATCM and BTCM, which the MPU does not map (see
-"The MPU"). So the System stack's guard is the whole hole: the first write
-past its bottom faults, whatever the size of the stack frame, and nothing of
-the firmware's is overwritten first (see :doc:`crashes`). The other mode
-stacks sit above it, unguarded.
+it are the 64 KiB between ATCM and BTCM, which the MPU does not map, so the
+first write past the bottom of the System stack faults (see :doc:`crashes`).
+The other mode stacks sit above it, unguarded. Each ``__*_stack`` symbol is
+the *top* of its stack.
 
 Stack sizes
 ~~~~~~~~~~~
@@ -190,31 +147,10 @@ The sizes are linker symbols with defaults:
 
 so any of them can be overridden at link time, e.g.
 ``-Wl,--defsym=_STACK_SIZE=0x4000``. R5_0's image sets
-``_IRQ_STACK_SIZE=0x2000``: its scheduler runs the periodic tasks in the
-tick interrupt, on the IRQ stack (see :doc:`scheduler`).
+``_IRQ_STACK_SIZE=0x2000`` for the scheduler's tasks (see :doc:`scheduler`).
 
 There is no heap: the firmware does not allocate memory at run time (see
 :doc:`runtime`).
-
-Program headers
-~~~~~~~~~~~~~~~
-
-The linker emits three ``LOAD`` segments, which is what remoteproc acts on:
-
-.. code-block:: text
-
-   Type  Offset    VirtAddr    FileSiz  MemSiz   Flg
-   LOAD  0x001000  0x00000000  0x02da8  0x02da8  RWE    ATCM: code and constants
-   LOAD  0x004000  0x00020000  0x038d0  0x04194  RW     BTCM: stacks, .data, .bss
-   LOAD  0x000fe0  0x0002ffe0  0x00000  0x00020  RW     the crash record
-
-remoteproc copies each segment's file contents to its address and zeroes the
-rest of its memory size. The stacks come before ``.data`` in the BTCM
-segment, so the ELF file carries them as 14 KiB of zeros; that only makes the
-file larger. So ``.bss``, the stacks and the crash record are zeroed at
-load, before the core starts. The firmware does not rely on that:
-``xil-crt0.S`` clears ``.bss`` itself, and ``panic_init()`` resets the crash
-record.
 
 .. _entry-point:
 
@@ -225,23 +161,14 @@ The entry point
 
    ENTRY(_vector_table)
 
-The entry point must be the vector table at address 0, not ``_boot``.
-
-remoteproc hands the ELF entry point to the platform management firmware as
-the core's *boot address* (``zynqmp_pm_request_wake()`` in
-``drivers/firmware/xilinx/zynqmp-pm.c``). On ZynqMP, 0 means "boot from TCM
-with the low vectors"; any other value is taken as a DDR boot address, which
-the firmware rejects:
+The entry point must be the vector table at address 0. remoteproc hands the
+ELF entry point to the platform management firmware as the core's boot
+address, and on ZynqMP anything but 0 is rejected:
 
 .. code-block:: text
 
-   remoteproc remoteproc0: Booting fw image uscope/rpu_0.elf, size 21536
    failed to set RPU Boot address 0x3c
    remoteproc remoteproc0: failed to boot rpu, err -22
-
-That is what happened with ``ENTRY(_boot)``, ``_boot`` being at ``0x3c``. The
-core always starts at its reset vector anyway, which jumps to ``_boot``, so
-the boot path is the same either way.
 
 An assertion at the end of ``r5_sections.ld`` makes the link fail if anything
 ends up in front of the vector table:
@@ -257,11 +184,8 @@ The build ID note
 ~~~~~~~~~~~~~~~~~
 
 Some toolchains, the Vitis ones included, pass ``--build-id`` to the linker by
-default, which adds a ``.note.gnu.build-id`` section. A linker script that
-does not place it leaves it to the linker, which put it at address 0 and moved
-the vector table to ``0x28``: the core would have jumped into the note on
-reset. The section now has a place after ``.text``, and the assertion above
-guards against anything similar.
+default. ``r5_sections.ld`` places the ``.note.gnu.build-id`` section after
+``.text``, so it cannot end up at address 0, in front of the vector table.
 
 The MPU
 -------
@@ -276,13 +200,7 @@ is not mapped, and the boot code leaves the background region disabled
 (``SCTLR.BR`` = 0), so any access outside the map is an abort, caught by
 ``panic()`` (:doc:`crashes`). A bug on the R5, a wild pointer or an
 overflowing stack, cannot reach Linux's memory, the secure firmware or the
-other core.
-
-That is a departure from the BSP. Its ``Init_MPU()`` mapped all of DDR_LOW as
-normal read/write memory, plus OCM, QSPI, PCIe and CoreSight. During
-development, an overflowing stack ran past the end of BTCM into Linux's DDR
-and then through the core's own code, and Linux itself hung. The table in
-``Init_MPU()`` (``mpu_r5.c``) is the firmware's own:
+other core. The table is in ``Init_MPU()`` (``mpu_r5.c``):
 
 .. list-table::
    :header-rows: 1
@@ -401,26 +319,17 @@ of ``r5_<core>.ld``, which places:
   sections;
 * in the DDR data half: ``.data``, ``.sbss`` and ``.bss``.
 
-``r5_sections.ld`` names these places ``REGION_BOOT``, ``REGION_CODE``,
-``REGION_STACK`` and ``REGION_DATA``; the TCM-only scripts alias the first two
-to ATCM and the other two to BTCM, so the default image is unchanged.
-
 Each half is one MPU region (the table above): 4 MiB, aligned to 4 MiB, which
 ``r5_ddr_checks.ld`` asserts. ``Init_MPU()`` maps them from the
-``__r5_ddr_code_*`` and ``__r5_ddr_data_*`` symbols the script defines
-(declared weak, so 0 in the TCM-only build, where nothing is mapped). Both are
-cached write-back: the carve-out is the core's alone, so no cache maintenance
-is needed. The code half is read-only, so a wild write faults instead of
+``__r5_ddr_code_*`` and ``__r5_ddr_data_*`` symbols the script defines.
+Both are cached write-back: the carve-out is the core's alone, so no cache
+maintenance is needed. The code half is read-only, so a wild write faults instead of
 corrupting the program; the data half is execute-never.
-
-remoteproc loads the DDR segments into the carve-out from the ELF like the TCM
-ones (DDR has the same address for the R5 and Linux). The core still boots
-from address 0, so the vectors and boot code stay in ATCM.
 
 DDR is slower than TCM on a cache miss, and the caches are 32 KiB each. Code
 that must run in bounded time (interrupt handlers, the control loop) and the
 data it touches every period can be kept in TCM with the marks from
-``src/hal/tcm.h``:
+``src/hal/tcm.h`` (the IRQ and FIQ entry paths already are):
 
 .. code-block:: cpp
 
@@ -432,9 +341,9 @@ data it touches every period can be kept in TCM with the marks from
 ``TCM_DATA`` variables are loaded from the ELF file and not cleared at
 startup; uninitialised ones are zero because the file holds zeros for them.
 
-Region sizes are powers of two from 32 bytes to 4 GiB, and a region's base
-must be aligned to its size. That constraint is why the shared memory window
-is limited to 1 MiB (see :doc:`shared_memory`).
+An MPU region's size is a power of two from 32 bytes to 4 GiB, and its base
+must be aligned to its size; this is what limits the shared memory window to
+1 MiB (see :doc:`shared_memory`).
 
 Caches
 ------

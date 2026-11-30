@@ -26,9 +26,8 @@ firmware and allocates the memory they share with it:
   doorbells to userspace as ``/dev/uscope_shm_<core>``.
 
 The firmware does not use OpenAMP, rpmsg, libmetal or a remoteproc resource
-table. The IPI messages (management) and the window (the application's data)
-are all the communication there is, and the protocol in the window belongs to
-the application.
+table: the IPI messages (management) and the window (the application's data)
+are all the communication there is.
 
 .. graphviz::
    :caption: Who talks to whom. Dashed: memory accesses; solid: interrupts
@@ -85,14 +84,14 @@ Source layout
        (:doc:`event_loop`); ``uscope::Scheduler``, the periodic tasks on
        R5_0's 1 ms tick (:doc:`scheduler`).
    * - ``src/hal/``
-     - Drivers, written for this firmware: the RPU interrupt controller
-       (``gic``), the core's IPI channel (``ipi``), the shared memory window
-       (``shm``) and TTC3 (``ttc``) (:doc:`interrupts`, :doc:`shared_memory`).
+     - Drivers: the RPU interrupt controller (``gic``), the core's IPI
+       channel (``ipi``), the shared memory window (``shm``), TTC3 (``ttc``)
+       and FIQ (``fiq``) (:doc:`interrupts`, :doc:`shared_memory`,
+       :doc:`scheduler`).
    * - ``src/regs/``
-     - Register maps, namespace ``uscope::regs``: one header per peripheral
-       (``ttc.hpp``, ``gic.hpp``, ``ipi.hpp``) with its register blocks,
-       bitfields, addresses, interrupt IDs and their compile-time checks,
-       on the building blocks of ``reg.hpp``.
+     - Register maps, namespace ``uscope::regs``: ``ttc.hpp`` and ``ipi.hpp``,
+       with registers as named bitfields checked against the reference
+       manual at compile time, on the building blocks of ``reg.hpp``.
    * - ``src/runtime/``
      - C library and C++ runtime support: no allocation at run time
        (:doc:`runtime`).
@@ -100,16 +99,16 @@ Source layout
      - CPU startup, exception vectors, MPU and cache code, taken from AMD's
        standalone BSP (:doc:`startup`).
    * - ``Includes/``
-     - Headers for ``src/init``, plus ``r5_config.h``, the hand-written
-       replacement for the BSP's generated configuration.
+     - Headers for ``src/init``, plus ``r5_config.h``, the BSP's configuration.
    * - ``linker/``
      - The linker scripts: one memory map per core, one shared section
        layout (:doc:`memory`).
    * - ``third_party/``
      - Vendored code, unmodified, each with its license and provenance:
        ``printf`` (:doc:`runtime`).
-   * - ``cmake/toolchain-r5.cmake``
-     - The cross toolchain definition (:doc:`build`).
+   * - ``cmake/``
+     - The cross toolchain definition and the git version script
+       (:doc:`build`).
    * - ``docs/``
      - This documentation.
 
@@ -120,17 +119,13 @@ From the bottom up:
 
 1. **Startup** (``src/init``, assembly and C): reset vector, stacks, FPU,
    MPU, caches, ``.bss``, C/C++ runtime initialisation, then ``main()``.
-2. **Drivers** (``src/hal``, C++ behind C-style functions): plain functions
-   over memory-mapped registers, whose maps live apart in ``src/regs``. They hold the little state they need in file-scope variables
-   and never allocate.
+2. **Drivers** (``src/hal``, C and C++ behind C-style functions): plain
+   functions over memory-mapped registers. They never allocate.
 3. **Event loop** (``src/core``, C++): one object that strings the drivers
    together into "wait for Linux, then do what it asked".
 4. **Application** (``src/app/r5_<core>.cpp`` and whatever it includes):
    message handlers registered with the loop, and on R5_0 the periodic tasks.
 
 Each core is built from the same common code plus its own application file.
-Apart from that file, the differences between the two images come from the
-``R5_CORE`` macro (0 or 1), which selects the core's IPI channel, its GIC
-interrupt and the GIC routing, and R5_0's larger IRQ stack; the linker scripts of the two
-cores have the same layout, because each core sees its own TCM at the same
-local addresses.
+The ``R5_CORE`` macro (0 or 1) selects the core's IPI channel and GIC
+routing; R5_0 also gets a larger IRQ stack.

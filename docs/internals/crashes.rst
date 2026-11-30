@@ -50,15 +50,9 @@ What ends in ``panic()``
        interrupt handler with ``fiq_connect()``)
 
 The CPU exceptions reach ``panic.c`` through the BSP's exception table:
-``panic_init()`` registers its handlers with
-``Xil_ExceptionRegisterHandler()``, replacing the BSP's defaults, which
-looped forever (see :doc:`startup`). ``panic_init()`` is a constructor
-(``__attribute__((constructor))``), run by ``__libc_init_array`` before
-``main()``, so even a crash in a global constructor or early in ``main()`` is
-caught.
-
-``exit()`` is defined by the firmware too: there is nothing to exit to, and
-newlib's version would bring in its exit-time stdio cleanup.
+``panic_init()`` registers its handlers with ``Xil_ExceptionRegisterHandler()``
+(see :doc:`startup`). It is a constructor, run before ``main()``, so a crash in
+a global constructor or early in ``main()`` is caught too.
 
 What ``panic()`` does
 ---------------------
@@ -69,16 +63,13 @@ What ``panic()`` does
 #. Writes the **report** to the log area, if there is a window.
 #. Stops: masks interrupts and sleeps in ``wfi`` forever.
 
-It does not ring Linux. A doorbell would look like the answer to whatever
-request Linux was waiting for. Linux sees the core stop answering;
-``shm_echo``, for one, prints the log when its request times out.
+It does not tell Linux: Linux sees the core stop answering, and reads the
+crash record or the log.
 
 The crash record
 ----------------
 
-The last 32 bytes of BTCM, in their
-own linker region (``CRASH``) and section (``.crash_record``), pinned by an
-assertion in ``r5_sections.ld``:
+The last 32 bytes of BTCM:
 
 .. list-table::
    :header-rows: 1
@@ -127,17 +118,16 @@ assertion in ``r5_sections.ld``:
      - ``far``
      - aborts: the fault address register (``DFAR`` or ``IFAR``), else 0
 
-It works with or without a window: TCM is always there, and Linux can read it
-while remoteproc keeps the core powered, which it does after a crash
-(``state`` stays ``running``):
+It works with or without a window. Linux can read it while remoteproc keeps
+the core powered, which it does after a crash (``state`` stays
+``running``):
 
 .. code-block:: console
 
    $ for a in 0xFFE2FFE0 0xFFE2FFE4 0xFFE2FFE8 0xFFE2FFEC 0xFFE2FFF0 \
               0xFFE2FFF4 0xFFE2FFF8 0xFFE2FFFC; do sudo devmem2 $a w | tail -1; done
 
-``panic_init()`` clears the magic at boot; remoteproc also zeroes the region
-when it loads an image.
+``panic_init()`` clears the magic at boot.
 
 Getting the failing context
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -156,21 +146,13 @@ and the failing code's registers belong to another one:
   ``SPSR`` bits 4:0 (System for User, which shares them), reads ``sp`` and
   ``lr``, and switches back, with interrupts masked.
 
-  Its inline assembly pins every operand to ``r0``–``r4``. ``sp`` and ``lr``
-  are banked in every mode, and ``r8``–``r12`` in FIQ mode, so they change
-  meaning at the mode switch. An earlier version let the compiler choose, and
-  it kept the saved status register in ``lr``: the "switch back" then loaded
-  the *other* mode's ``lr`` into the status register, and the core stayed in
-  the failing context's mode. The report then ran on that context's stack,
-  which works after a stray write but not after a stack overflow: the first
-  push faulted again, endlessly, with no report and no crash record. Whether
-  it happened depended on register allocation, so unrelated code changes made
-  it come and go.
+  Its inline assembly pins every operand to ``r0``–``r4``, which are not
+  banked in any mode.
 * ``fsr``, ``far``: read from CP15 (``DFSR``/``DFAR`` for data aborts,
   ``IFSR``/``IFAR`` for prefetch aborts).
 
 The SVC and FIQ handlers record no ``pc``: the BSP's entries for them do not
-save it, and neither is expected to happen.
+save it.
 
 The report
 ----------
@@ -188,15 +170,9 @@ followed, for ``exit()`` and failed assertions, by a detail line
 (``exit status 0``, ``main.cpp:42 serve(): n < 8``). The core number comes
 from ``MPIDR``.
 
-It is formatted by a small line builder in ``panic.c``, not ``printf``:
-printing hex and decimal numbers is all a crash report needs, and the crash
-path must not pull the 6.5 KB formatter into firmware that does not use it.
-The whole crash path costs about 1.5 KB.
-
-The log is written from the exception context, which breaks its
-single-writer rule if the background was in the middle of a write; the
-report may then interleave with that line. Without a window, the report is
-counted as lost, and the crash record is the only trace.
+The report is written from the exception context, so it may interleave with
+a line the background was writing. Without a window, the crash record is the
+only trace.
 
 Stack overflow
 --------------
@@ -207,25 +183,14 @@ thing in BTCM: its bottom, ``_stack_end``, is ``0x20000`` (see
 does not map. That hole is the stack's guard:
 
 * the first write past the bottom of the stack, at any address down to
-  ``0x10000``, raises a precise data abort, so a stack frame of any size is
-  caught, not only frames that happen to touch a small guard;
+  ``0x10000``, raises a data abort, whatever the size of the stack frame;
 * nothing of the firmware's lies between the stack and the hole, so nothing
-  is overwritten first;
-* it costs no memory and no MPU region.
+  is overwritten first.
 
 The data abort handler compares ``DFAR`` with ``_stack_end``: an address in
 the 64 KiB below it is reported as a **stack overflow**, anything else as a
 data abort. The handler runs in Abort mode on its own stack, so the
 overflowed stack does not get in the way.
-
-The first version of the guard was a 32-byte no-access MPU region between
-``.bss`` and the stack. The crash test showed why that is not enough: a
-function with a 264-byte frame writes only at the top and the bottom of it,
-so the overflow stepped over the 32 bytes, ran through ``.bss`` and
-``.data``, past the end of BTCM into DDR, then the R5's addresses went out
-to Linux's memory, which the MPU mapped at the time, and Linux hung. The
-stacks were moved, and the MPU no longer maps DDR (:doc:`memory`), so even
-an overflow that did escape would only fault.
 
 Only the System stack is guarded: the other mode stacks sit above it, and an
 overflowing IRQ stack would run into the top of the System stack unnoticed

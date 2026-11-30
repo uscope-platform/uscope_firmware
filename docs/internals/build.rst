@@ -9,10 +9,8 @@ Toolchain selection
 -------------------
 
 ``cmake/toolchain-r5.cmake`` is the cross toolchain file. ``CMakeLists.txt``
-sets it as the default ``CMAKE_TOOLCHAIN_FILE`` *before* ``project()``, so a
-plain ``cmake -B build``, a preset and an IDE all cross compile. Without that
-default, a configure without the preset would silently pick the host's
-compiler.
+sets it as the default ``CMAKE_TOOLCHAIN_FILE`` before ``project()``, so a
+plain ``cmake -B build``, a preset and an IDE all cross compile.
 
 The compiler is found with:
 
@@ -30,24 +28,17 @@ The compiler is found with:
 * ``armr5-none-eabi-`` is the prefix of the compiler Vitis ships for the R5.
 * ``g++``, ``objcopy`` and ``size`` are taken from the same directory, by
   replacing the ``gcc`` suffix.
-* ``R5_TOOLCHAIN_PATH`` is added to ``CMAKE_TRY_COMPILE_PLATFORM_VARIABLES``,
-  because CMake re-runs the toolchain file in a fresh project for its compiler
-  checks.
 
 Machine-specific paths belong in a ``CMakeUserPresets.json``, which is
 git-ignored; the committed ``CMakePresets.json`` has no paths in it.
 
-After ``project()``, ``CMakeLists.txt`` runs ``${CMAKE_C_COMPILER}
--dumpmachine`` and stops unless the target triple matches ``^arm.*-eabi``.
-That catches a build directory that was configured with the host compiler
-earlier, which CMake would otherwise keep using from its cache, and an IDE
-that forces its own compiler.
+The configure stops unless the compiler's target triple matches
+``^arm.*-eabi``, so a stale build directory or an IDE forcing the host
+compiler is caught.
 
-The default build type is ``MinSizeRel`` (``-Os -DNDEBUG``), so a plain
-configure builds the same image as the presets. Code has 64 KiB of ATCM, and
-size matters more than the last few percent of speed: compiled code is about a
-third smaller at ``-Os`` than at ``-O3``. A function that needs speed can ask
-for it with ``__attribute__((optimize("O2")))``.
+The default build type is ``MinSizeRel`` (``-Os -DNDEBUG``): code has 64 KiB
+of ATCM. A function that needs speed can ask for it with
+``__attribute__((optimize("O2")))``.
 
 CPU flags
 ---------
@@ -61,47 +52,11 @@ CPU flags
 * ``-mfpu=vfpv3-d16``: the R5F's floating point unit, VFPv3 with 16
   double-precision registers.
 * ``-mfloat-abi=hard``: floating point arguments are passed in FPU registers.
-* ``-mthumb`` for C and C++: **Thumb-2** instructions, a mix of 16- and
-  32-bit encodings. Compiled code is about a third smaller than ARM code, at
-  nearly the same speed on the R5; a few constructs (conditional execution
-  outside ``IT`` blocks, register-shifted operands) take an extra instruction.
-  A function can be built as ARM with ``__attribute__((target("arm")))``.
-* ``-marm`` for assembly: the startup code, the vector table and the exception
-  entry code are ARM, and must be: the core takes exceptions in ARM state
-  (``SCTLR.TE = 0``), so the vector table and the code it jumps to are ARM
-  instructions.
-
-Calls between the two states need no care: the linker turns a ``bl`` from ARM
-code into Thumb code into a ``blx``, which switches state, and function
-pointers to Thumb code have bit 0 set, which an indirect call (``blx rN``)
-honours. In the image, every call from the assembly into C (``Init_MPU``,
-``__libc_init_array``, ``main``, ``IRQInterrupt``, the abort handlers) is a
-``blx``, and every vector points at an ARM handler.
-
-Together, ``-Os`` and Thumb-2 make compiled code about half the size of
-``-O3`` ARM code. Measured on the firmware's own C and C++ files:
-
-.. list-table::
-   :header-rows: 1
-
-   * - Flags
-     - Code (bytes)
-     - vs ``-O3``, ARM
-   * - ``-O3``, ARM
-     - 9056
-     - (reference)
-   * - ``-O2``, ARM
-     - 6828
-     - −25%
-   * - ``-Os``, ARM
-     - 5948
-     - −34%
-   * - ``-O2``, Thumb-2
-     - 5450
-     - −40%
-   * - ``-Os``, Thumb-2
-     - 4420
-     - −51%
+* ``-mthumb`` for C and C++: Thumb-2, smaller than ARM code at nearly the
+  same speed. A function can be built as ARM with
+  ``__attribute__((target("arm")))``.
+* ``-marm`` for assembly: the core takes exceptions in ARM state, so the
+  vector table and the exception entry code are ARM.
 
 The flags are in ``CMAKE_<LANG>_FLAGS_INIT``, so they reach CMake's own
 compiler checks, the choice of library variant (below) and the link.
@@ -122,8 +77,7 @@ compiler flags. At configure time CMake asks which:
    thumb/v7+fp/hard
 
 and stops unless the answer contains ``hard``: a soft-float libc would not
-match the hard-float calling convention. The variant is a Thumb-2 build of
-newlib; ARM and Thumb code call each other freely on the R5.
+match the hard-float calling convention.
 
 The configure step prints what it found:
 
@@ -132,9 +86,7 @@ The configure step prints what it found:
    -- R5 compiler: .../arm-none-eabi-gcc (GCC 13.4.0)
    -- R5 C library: newlib 4.4.0, variant thumb/v7+fp/hard
 
-The newlib version comes from ``_newlib_version.h`` in the compiler's
-headers; a compiler without that header has no newlib, and the configure
-stops.
+A compiler without newlib stops the configure.
 
 ``R5_NEWLIB_NANO=ON`` (or the ``r5-nano`` preset) links newlib-nano instead,
 with smaller ``printf`` and ``malloc``, through ``--specs=nano.specs``. Not
@@ -151,9 +103,6 @@ provides them (see :doc:`runtime`). ``--specs=nosys.specs`` links
 its stubs fail, and the linker warns that they are "not implemented and will
 always fail" if anything uses them.
 
-``_sbrk`` and the allocator are replaced: the firmware does not allocate at
-run time, and ``src/runtime`` makes sure of it (see :doc:`runtime`).
-
 Start files
 ~~~~~~~~~~~
 
@@ -162,15 +111,10 @@ A normal link adds the compiler's start files around the program:
 before it, ``crtend.o`` and ``crtn.o`` after it.
 
 This firmware has its own entry point (``boot.S`` and ``xil-crt0.S``, see
-:doc:`startup`), so it links with ``-nostartfiles``, which drops all five. But
-``crti.o``/``crtn.o`` hold the two halves of ``_init`` and ``_fini``, which
-newlib's ``__libc_init_array`` calls, and ``crtbegin.o``/``crtend.o`` frame the
-constructor and destructor tables. Without them the link fails on ``_init``.
-
-So the four are added back explicitly. At configure time CMake asks the
-compiler for their paths (``-print-file-name=crti.o`` and so on, with the CPU
-flags, so they come from the same variant as newlib) and rewrites the link
-rule so they surround the objects in the right order:
+:doc:`startup`), so it links with ``-nostartfiles``. It still needs
+``crti.o``, ``crtbegin.o``, ``crtend.o`` and ``crtn.o`` (``_init``, ``_fini``
+and the constructor tables), so CMake looks up their paths for the chosen
+variant and adds them back around the objects:
 
 .. code-block:: text
 
@@ -178,26 +122,21 @@ rule so they surround the objects in the right order:
     ${CRT_crti} ${CRT_crtbegin} <OBJECTS> -o <TARGET>
     <LINK_LIBRARIES> ${CRT_crtend} ${CRT_crtn}"
 
-This is what Vitis does too, through a specs file.
-
 C++
 ---
 
-The firmware's own code is C++20; the startup code and the drivers are C.
-Three features that need runtime support on bare metal are switched off for
-C++:
+The firmware's own code is C++23; the startup code (from the BSP), the GIC
+and shared memory drivers and the runtime support are C. Three features that
+need runtime support on bare metal are switched off for C++:
 
 * ``-fno-exceptions``: no unwinding tables or exception runtime;
 * ``-fno-rtti``: no type information, no ``dynamic_cast``/``typeid``;
 * ``-fno-threadsafe-statics``: no locks around the initialisation of local
   statics (there is one thread).
 
-The linked image contains nothing from the C++ runtime (``libstdc++``,
-``libsupc++``); the only "exception" symbols in it are the CPU exception
-handlers from the BSP. Global constructors work: they are called by
-``__libc_init_array`` before ``main()`` (see :doc:`startup`).
-
-The drivers' headers have ``extern "C"`` guards so C++ can include them.
+Global constructors work: they are called by ``__libc_init_array`` before
+``main()`` (see :doc:`startup`). The drivers' headers have ``extern "C"``
+guards, so C and C++ can include them.
 
 Targets
 -------
@@ -221,8 +160,14 @@ Targets
    * - ``uscope_firmware_r5_0``, ``uscope_firmware_r5_1``
      - One executable per core, made by ``add_r5_firmware(<core>)``. Each
        compiles ``src/app/r5_<core>.cpp``, ``src/core`` and ``src/hal`` with
-       ``R5_CORE=<core>``, because the IPI channel and the GIC routing depend
-       on it, and links with ``linker/r5_<core>.ld``.
+       ``R5_CORE=<core>`` (the IPI channel and the GIC routing depend on it)
+       and ``R5_DDR`` (0 or 1), and links with ``linker/r5_<core>.ld``, or
+       ``linker/r5_<core>_ddr.ld`` with ``R5_DDR=ON``.
+   * - ``git_version``
+     - Writes ``git describe --always --dirty`` into
+       ``build/generated/git_version.h`` at every build, for the version reply
+       (:doc:`event_loop`). The file is rewritten only when the version
+       changes.
    * - ``docs``
      - This documentation, when ``sphinx-build`` is installed.
 
@@ -230,28 +175,25 @@ Every executable is linked with:
 
 * ``-T linker/r5_<core>.ld``, and ``-L linker`` so its ``INCLUDE
   r5_sections.ld`` is found;
-* ``-ffunction-sections -fdata-sections`` at compile time and
-  ``-Wl,--gc-sections`` at link time, which drop unused functions and data;
+* ``-Wl,--gc-sections``, which drops unused sections (the libraries are
+  compiled with ``-ffunction-sections -fdata-sections``);
 * ``-Wl,-Map=...``, a map file next to the ELF;
 * ``-lm``;
 * ``-Wl,--wrap=<name>`` for every allocation function, which makes
   allocating code fail to link (:doc:`runtime`);
 * the linker scripts as ``LINK_DEPENDS``, so editing them relinks.
 
-A post-build step prints the image size:
-
-.. code-block:: text
-
-      text    data     bss     dec     hex filename
-      4580     456   16828   21864    5568 uscope_firmware_r5_0.elf
-
 Presets
 -------
 
-``CMakePresets.json`` has two configure and build presets, both with Ninja and
-``MinSizeRel``:
+``CMakePresets.json`` has three configure and build presets, all with Ninja
+and ``MinSizeRel``:
 
-* ``r5``: full newlib, build directory ``build/``;
-* ``r5-nano``: newlib-nano, build directory ``build-nano/``.
+* ``r5``: full newlib, everything in TCM, build directory ``build/``;
+* ``r5-nano``: newlib-nano, build directory ``build-nano/``;
+* ``r5-ddr``: code and data in the cores' DDR carve-outs (``R5_DDR=ON``, see
+  :doc:`memory`), build directory ``build-ddr/``.
+
+A post-build step prints each image's size.
 
 CLion, VS Code (CMake Tools) and Qt Creator read the presets directly.

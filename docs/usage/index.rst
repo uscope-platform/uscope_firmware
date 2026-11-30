@@ -8,7 +8,7 @@ Linux sends it, and calls the application when Linux sends a request.
 
 The echo example walks through a complete round trip, from the firmware
 handler to the Linux program that drives it; the next page shows how to read
-what the firmware prints.
+the firmware's log.
 
 .. toctree::
    :maxdepth: 2
