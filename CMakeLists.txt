@@ -12,7 +12,7 @@ project(uscope_firmware C CXX ASM)
 
 # C++ for the firmware's own code, without the parts that need runtime
 # support on bare metal: no exceptions, no RTTI, no locks around statics
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 add_compile_options(
@@ -207,15 +207,18 @@ function(add_r5_firmware core)
     set(script ${R5_LINKER_DIR}/r5_${core}${R5_LINKER_SUFFIX}.ld)
 
     add_executable(${tgt}
-        src/main.cpp
+        # The core's application: R5_0 the periodic tasks, R5_1 the foreground
+        src/app/r5_${core}.cpp
         src/core/event_loop.cpp
+        src/core/scheduler.cpp
         # Per-core: the IPI channel and GIC routing depend on R5_CORE
         src/hal/gic.c
-        src/hal/ipi.c
+        src/hal/ipi.cpp
         src/hal/shm.c
         src/hal/shm_log.c
+        src/hal/ttc.cpp
     )
-    target_include_directories(${tgt} PRIVATE src/core src/hal ${CMAKE_BINARY_DIR}/generated)
+    target_include_directories(${tgt} PRIVATE src src/core src/hal ${CMAKE_BINARY_DIR}/generated)
     add_dependencies(${tgt} git_version)
     target_compile_options(${tgt} PRIVATE -Wall -Wextra)
     target_compile_definitions(${tgt} PRIVATE R5_CORE=${core})
@@ -231,6 +234,9 @@ function(add_r5_firmware core)
         $<$<BOOL:${R5_NEWLIB_NANO}>:--specs=nano.specs>
         --specs=nosys.specs
         -Wl,--gc-sections
+        # R5_0's tasks run in the tick interrupt, on the IRQ stack: 8 KiB
+        # instead of the default 1 KiB
+        $<$<EQUAL:${core},0>:-Wl,--defsym=_IRQ_STACK_SIZE=0x2000>
         -Wl,-Map=$<TARGET_FILE_DIR:${tgt}>/${tgt}.map
         ${R5_NO_ALLOC_LINK_OPTIONS}
     )

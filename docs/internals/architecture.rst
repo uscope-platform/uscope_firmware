@@ -76,18 +76,23 @@ Source layout
 
    * - Path
      - Contents
-   * - ``src/main.cpp``
-     - The entry point: creates the event loop, registers the application's
-       callbacks, runs the loop.
+   * - ``src/app/``
+     - Each core's application and entry point: ``r5_0.cpp`` (periodic
+       tasks) and ``r5_1.cpp`` (PL-driven foreground) (:doc:`scheduler`).
    * - ``src/core/``
      - ``uscope::EventLoop`` (C++): the background loop that owns the
        interrupt setup, the IPI messages and the shared memory window
-       (:doc:`event_loop`).
+       (:doc:`event_loop`); ``uscope::Scheduler``, the periodic tasks on
+       R5_0's 1 ms tick (:doc:`scheduler`).
    * - ``src/hal/``
-     - Register-level drivers in C, written for this firmware: the RPU
-       interrupt controller (``gic``), the core's IPI channel (``ipi``) and
-       the shared memory window (``shm``)
-       (:doc:`interrupts`, :doc:`shared_memory`).
+     - Drivers, written for this firmware: the RPU interrupt controller
+       (``gic``), the core's IPI channel (``ipi``), the shared memory window
+       (``shm``) and TTC3 (``ttc``) (:doc:`interrupts`, :doc:`shared_memory`).
+   * - ``src/regs/``
+     - Register maps, namespace ``uscope::regs``: one header per peripheral
+       (``ttc.hpp``, ``gic.hpp``, ``ipi.hpp``) with its register blocks,
+       bitfields, addresses, interrupt IDs and their compile-time checks,
+       on the building blocks of ``reg.hpp``.
    * - ``src/runtime/``
      - C library and C++ runtime support: no allocation at run time
        (:doc:`runtime`).
@@ -115,16 +120,17 @@ From the bottom up:
 
 1. **Startup** (``src/init``, assembly and C): reset vector, stacks, FPU,
    MPU, caches, ``.bss``, C/C++ runtime initialisation, then ``main()``.
-2. **Drivers** (``src/hal``, C): plain functions over memory-mapped
-   registers. They hold the little state they need in file-scope variables
+2. **Drivers** (``src/hal``, C++ behind C-style functions): plain functions
+   over memory-mapped registers, whose maps live apart in ``src/regs``. They hold the little state they need in file-scope variables
    and never allocate.
 3. **Event loop** (``src/core``, C++): one object that strings the drivers
    together into "wait for Linux, then do what it asked".
-4. **Application** (``src/main.cpp`` and whatever it includes): callbacks
-   registered with the loop.
+4. **Application** (``src/app/r5_<core>.cpp`` and whatever it includes):
+   message handlers registered with the loop, and on R5_0 the periodic tasks.
 
-Each core runs the same source, built twice. The only difference between the
-two images is the ``R5_CORE`` macro (0 or 1), which selects the core's IPI
-channel, its GIC interrupt and the GIC routing; the linker scripts of the two
+Each core is built from the same common code plus its own application file.
+Apart from that file, the differences between the two images come from the
+``R5_CORE`` macro (0 or 1), which selects the core's IPI channel, its GIC
+interrupt and the GIC routing, and R5_0's larger IRQ stack; the linker scripts of the two
 cores have the same layout, because each core sees its own TCM at the same
 local addresses.

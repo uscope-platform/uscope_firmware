@@ -1,0 +1,135 @@
+// R5_0 application: the periodic tasks. Entry point, called from xil-crt0.S
+// once the CPU, MPU, caches and C runtime are set up.
+//
+// The scheduler runs the tasks from TTC3's 1 ms tick, in interrupt context;
+// the event loop is the background, serving Linux's messages in between.
+//
+// For now the tasks are a test load: three tasks that each busy-wait a set
+// time, so the scheduler's timing can be checked from Linux (shm_echo stats,
+// reset, load):
+//
+//   type 0x100  SCHED_STATS  no data. Reply: data[0] task count, data[1]
+//                            overruns, data[2..4] whole tick runs, last ns,
+//                            max ns, then per task runs, last ns, max ns and
+//                            its name, 16 bytes NUL-padded (7 words a task)
+//   type 0x101  SCHED_RESET  no data: clear the statistics. Reply: no data
+//   type 0x102  SCHED_LOAD   data[0] task index, data[1] busy time in us: how
+//                            long that task now runs. Reply: no data; a bad
+//                            index is ignored
+
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+
+#include "event_loop.hpp"
+#include "scheduler.hpp"
+#include "tcm.h"
+#include "ttc.h"
+
+namespace {
+
+constexpr std::uint32_t MSG_SCHED_STATS = 0x100;
+constexpr std::uint32_t MSG_SCHED_RESET = 0x101;
+constexpr std::uint32_t MSG_SCHED_LOAD = 0x102;
+
+constexpr std::size_t name_bytes = 16;      // task name in a stats reply
+constexpr std::size_t words_per_task = 3 + name_bytes / 4;
+
+// A test task: busy-waits `busy_us` every time it runs
+struct Load {
+    volatile std::uint32_t busy_us;
+};
+
+Load loads[] = {{100}, {300}, {500}};
+
+TCM_CODE void busy_task(void *ctx)
+{
+    const std::uint32_t counts = static_cast<Load *>(ctx)->busy_us * (TTC_CLK_HZ / 1'000'000);
+    const std::uint32_t start = ttc_now();
+
+    while (ttc_now() - start < counts)
+        ;
+}
+
+uscope::Scheduler sched;
+
+void put_stats(volatile std::uint32_t *out, const uscope::Scheduler::Stats &s)
+{
+    out[0] = s.runs;
+    out[1] = ttc_counts_to_ns(s.last);
+    out[2] = ttc_counts_to_ns(s.max);
+}
+
+// SCHED_STATS: everything the scheduler measured
+void sched_stats(volatile ipc_message &msg, std::size_t capacity, void *)
+{
+    const std::size_t n = sched.task_count();
+    const std::size_t words = 5 + n * words_per_task;
+    volatile std::uint32_t *out = msg.message_data;
+
+    if (words * 4 > capacity) {
+        msg.message_size = 0;
+        return;
+    }
+
+    out[0] = n;
+    out[1] = sched.overruns();
+    put_stats(&out[2], sched.tick_stats());
+
+    for (std::size_t i = 0; i < n; i++) {
+        volatile std::uint32_t *task = &out[5 + i * words_per_task];
+        char name[name_bytes] = {};
+        const char *src = sched.task_name(i);
+
+        put_stats(task, sched.task_stats(i));
+        if (src)
+            std::strncpy(name, src, name_bytes - 1);
+        for (std::size_t w = 0; w < name_bytes / 4; w++) {
+            std::uint32_t word;
+            std::memcpy(&word, &name[w * 4], 4);
+            task[3 + w] = word;
+        }
+    }
+    msg.message_size = words * 4;
+}
+
+// SCHED_RESET: clear the statistics
+void sched_reset(volatile ipc_message &msg, std::size_t, void *)
+{
+    sched.reset_stats();
+    msg.message_size = 0;
+}
+
+// SCHED_LOAD: change how long a test task busy-waits
+void sched_load(volatile ipc_message &msg, std::size_t, void *)
+{
+    const std::uint32_t index = msg.message_data[0];
+
+    if (msg.message_size >= 8 && index < sizeof(loads) / sizeof(loads[0]))
+        loads[index].busy_us = msg.message_data[1];
+    msg.message_size = 0;
+}
+
+} // namespace
+
+int main()
+{
+    uscope::EventLoop loop;
+
+    // Optional: what a version request (type 0, IPC_MSG_VERSION) answers.
+    // Without it, the loop answers with the git commit of this build.
+    //   loop.set_version("my application 1.0");
+
+    // Test load: 1 ms, 10 ms and 100 ms tasks, the slow ones on ticks of
+    // their own (offsets 1 and 5)
+    sched.add_task(busy_task, 1, &loads[0], 0, "fast 1ms");
+    sched.add_task(busy_task, 10, &loads[1], 1, "medium 10ms");
+    sched.add_task(busy_task, 100, &loads[2], 5, "slow 100ms");
+
+    loop.on_message(MSG_SCHED_STATS, sched_stats);
+    loop.on_message(MSG_SCHED_RESET, sched_reset);
+    loop.on_message(MSG_SCHED_LOAD, sched_load);
+
+    sched.start();
+    loop.run();
+}

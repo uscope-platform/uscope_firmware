@@ -19,4 +19,5 @@ skeleton without any application, and the exact values move as code is added.
    interrupts
    shared_memory
    event_loop
+   scheduler
    limitations

@@ -80,7 +80,8 @@ The IRQ path
 so interrupts that became pending while one was served are handled in the
 same exception, without another entry and exit.
 
-Handlers run in IRQ mode, on the 1 KiB IRQ stack, with IRQs masked: they are
+Handlers run in IRQ mode, on the IRQ stack (1 KiB, 8 KiB on R5_0 for the
+scheduler's tasks), with IRQs masked: they are
 never nested. They should be short; the event loop keeps its interrupt work to
 queueing IPI messages.
 
@@ -132,7 +133,7 @@ the kernel module uses:
 Registers
 ~~~~~~~~~
 
-Per channel, as used by ``src/hal/ipi.c``:
+Per channel (``regs::ipi::Block`` in ``src/regs/ipi.hpp``):
 
 .. list-table::
    :header-rows: 1
@@ -267,7 +268,7 @@ from ``R5_CORE``; any other value is a compile error.
    ``OBS & dest``: true while a message to ``dest`` has not been
    acknowledged yet.
 
-The peers are a table in ``ipi.c``: a mask bit and the two buffer addresses
+The peers are a table in ``ipi.cpp``: a mask bit and the buffer slot index
 each. Another sender, such as the other R5 core, is one more entry.
 
 The Linux side

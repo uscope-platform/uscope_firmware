@@ -13,7 +13,7 @@ event loop's dispatch on message type.
 The firmware side
 -----------------
 
-``src/main.cpp``:
+``src/app/r5_0.cpp`` (or ``r5_1.cpp``, for the other core):
 
 .. code-block:: cpp
 
@@ -232,7 +232,7 @@ When it goes wrong
 
 ``refused: error 1 for type 1``
    The firmware has no handler for ``ECHO_MSG``: it is running the skeleton
-   ``main.cpp``, or another application.
+   application, or another one.
 
 The answer is the number unchanged
    The core answered without running the handler: it has no usable window.

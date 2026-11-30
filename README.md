@@ -97,12 +97,20 @@ cmake --build --preset r5 --target docs     # -> build/docs/index.html
 
 ## Layout
 
-- `src/main.cpp`: entry point. It creates the `uscope::EventLoop`,
-  registers a handler per message type (`on_message`) and runs it
+- `src/app/`: each core's application and entry point. `r5_0.cpp` runs
+  periodic tasks on a 1 ms tick (`uscope::Scheduler`, TTC3); `r5_1.cpp` is
+  the foreground, driven by PL interrupts. Both create the
+  `uscope::EventLoop`, register a handler per message type (`on_message`)
+  and run it
 - `src/core/`: `EventLoop` (C++), the background loop that owns the
-  interrupt setup, the IPI messages and the shared memory window
-- `src/hal/`: register-level drivers (C): GIC, IPI messages, shared memory
-  window
+  interrupt setup, the IPI messages and the shared memory window, and
+  `Scheduler`, the periodic tasks
+- `src/hal/`: drivers: GIC, IPI messages, shared memory window, TTC3 (tick
+  and timestamp)
+- `src/regs/`: register maps (`uscope::regs`), one header per peripheral:
+  register blocks with a named bitfield per bit, addresses and interrupt IDs,
+  checked against the reference manual's offsets and bit positions at compile
+  time
 - `src/runtime/`: C library and C++ runtime support. No allocation at run
   time: allocating code fails to link, and there is no heap. `panic()`: every
   fatal error, a System stack overflow included, stops the core and leaves a

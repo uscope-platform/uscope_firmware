@@ -20,8 +20,15 @@ No doorbell on a crash
 Only the System stack is guarded
    The unmapped memory below BTCM catches the System stack overflowing. The
    IRQ, Supervisor, Abort, FIQ and Undefined stacks sit above it, unguarded:
-   an IRQ handler overflowing its 1 KiB stack runs into the top of the System
-   stack unnoticed.
+   an IRQ handler overflowing its stack (1 KiB, 8 KiB on R5_0, where the
+   scheduler's tasks run on it) runs into the top of the System stack
+   unnoticed.
+
+Periodic tasks share one tick
+   The scheduler runs every task due in a tick from the same interrupt, one
+   after the other, without preemption: a task longer than a tick delays the
+   next one (counted as an overrun) rather than being preempted by it (see
+   :doc:`scheduler`).
 
 Parsing floating point stops the core
    ``strtod``, ``atof`` and ``scanf("%f")`` use newlib's number conversion,
@@ -95,8 +102,14 @@ No allocation at run time
    is known from the map file, nothing fragments or runs out at run time,
    and allocating code does not link (see :doc:`runtime`).
 
-C for the drivers, C++ for the rest
-   The drivers are thin register code, easiest to read in C next to the
-   BSP's. The event loop and the application get C++ for types and
-   templates and type safety, without the
-   parts that need a runtime: exceptions, RTTI, the heap.
+C++23 without a runtime
+   The drivers, the event loop and the application are C++23, without the
+   parts that need a runtime: exceptions, RTTI, the heap. Register access
+   goes through the register maps in ``src/regs``: each peripheral is a struct laid out
+   like its register block, its offsets checked with ``static_assert``. A
+   register with bits is a struct of bitfields, one named field per bit or
+   group of bits in the reference manual's order, each checked against its
+   bit position at compile time; a write names the bits it sets
+   (``write({.interval = 1, .reset = 1})``). It all compiles to single loads
+   and stores. The headers that Linux shares
+   (``ipc.h``) and the BSP-derived startup code stay in C.

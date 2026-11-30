@@ -220,7 +220,7 @@ Targets
        runtime support (:doc:`runtime`). Also shared by both images.
    * - ``uscope_firmware_r5_0``, ``uscope_firmware_r5_1``
      - One executable per core, made by ``add_r5_firmware(<core>)``. Each
-       compiles ``src/main.cpp``, ``src/core`` and ``src/hal`` with
+       compiles ``src/app/r5_<core>.cpp``, ``src/core`` and ``src/hal`` with
        ``R5_CORE=<core>``, because the IPI channel and the GIC routing depend
        on it, and links with ``linker/r5_<core>.ld``.
    * - ``docs``

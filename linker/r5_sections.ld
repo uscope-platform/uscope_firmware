@@ -51,10 +51,16 @@ SECTIONS
         *(.bootdata)
     } > REGION_BOOT
 
-    /* Functions marked TCM_CODE (tcm.h): always in ATCM */
+    /*
+     * Functions marked TCM_CODE (tcm.h): always in ATCM. So is the IRQ entry
+     * path, IRQHandler (asm_vectors.S) and IRQInterrupt (vectors.c), which
+     * every interrupt goes through before the GIC dispatcher.
+     */
     .tcm_text : {
         *(.tcm_text)
         *(.tcm_text.*)
+        *asm_vectors.S.obj(.text)
+        *vectors.c.obj(.text .text.*)
     } > REGION_BOOT
 
     /* ---- REGION_CODE ------------------------------------------------- */
