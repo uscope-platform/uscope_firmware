@@ -1,5 +1,5 @@
-The two cores and the scheduler
-===============================
+Scheduler and PL interrupts
+===========================
 
 The two R5 cores split the real-time work:
 
@@ -189,15 +189,6 @@ needed (``src/hal/fiq.h``):
   ``FIQHandler`` and ``FIQInterrupt``, both in ATCM, then the handler. The
   entry saves ``d0``–``d7``, ``FPSCR`` and ``FPEXC`` like the IRQ entry, so
   the handler may use floating point. It runs on the 1 KiB FIQ stack.
-
-Tested on the board with a FIQ handler that only counted: ``sampling_sync``
-of a test design (a 10 ns pulse every 3 µs, 333 kHz) on
-``nfiq1_lpd_rpu``, inverted in the PL, came in at the full rate within the
-accuracy of a hand-timed 10 s window, with the background still answering
-messages. A bare pulse can still be missed if it ends while the core is in a
-long instruction (a device access, the FPU save) or has FIQ masked; a real
-design latches the event in a PL interrupt controller that holds nFIQ until
-the handler acknowledges it.
 
 Other PL interrupts can still come through the RPU GIC, as IDs 121–128
 (``pl_ps_irq0[7:0]``) and 136–143 (``pl_ps_irq1[7:0]``); ``pl_ps_irq0[0]``
