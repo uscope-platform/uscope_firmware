@@ -28,7 +28,7 @@ extern uint32_t UndefinedExceptionAddr;
 extern uint32_t PrefetchAbortAddr;
 extern uint32_t DataAbortAddr;
 
-/* In its own section, placed just below the mailbox by the linker script */
+/* In its own section, placed at the end of BTCM by the linker script */
 __attribute__((section(".crash_record"), used))
 static volatile struct crash_record crash;
 

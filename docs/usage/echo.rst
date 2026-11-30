@@ -5,8 +5,8 @@ Linux writes a 32-bit number into the shared memory window and rings the
 core; the core writes the number back with its hex digits reversed and rings
 Linux. ``0x12345678`` comes back as ``0x87654321``.
 
-It exercises every layer: the doorbell in both directions, the window
-announcement, the non-cacheable mapping of the window on the R5, and the
+It exercises every layer: IPI messages in both directions, the window
+push, the non-cacheable mapping of the window on the R5, and the
 event loop's request dispatch.
 
 The firmware side
@@ -173,36 +173,42 @@ Running it
       $ ./shm_echo 0xDEADBEBE 1
       0xdeadbebe -> 0xebebdaed
 
-Checking the handshake
-----------------------
+Checking the window
+-------------------
 
-Each core's window address sits in a mailbox at the end of its BTCM (see
-:doc:`../internals/shared_memory`). It can be read from Linux while the core
-runs, and must match what the module published in sysfs:
+``ucube_lkm`` pushes each core its window in an IPI message whenever
+remoteproc starts the core (see :doc:`../internals/shared_memory`). Once the
+firmware has mapped it, it writes the log header at the start of the
+window's last 8 KiB, so the magic there shows the firmware got the right
+window:
 
 .. code-block:: console
 
    $ cat /sys/bus/platform/drivers/ucube_lkm/*/shm_addr_0
    0x4b300000
-   $ sudo devmem2 0xFFE2FFF4 w; sudo devmem2 0xFFE2FFF8 w; sudo devmem2 0xFFE2FFFC w
-   0xffe2fff4: 0x55534d42      # magic "USMB": the firmware has a mailbox
-   0xffe2fff8: 0x4b300000      # window address, as in shm_addr_0
-   0xffe2fffc: 0x00100000      # window size, 1 MiB
+   $ cat /sys/bus/platform/drivers/ucube_lkm/*/shm_size_0
+   1048576
+   $ sudo devmem2 0x4b3fe000 w       # 0x4b300000 + 1 MiB - 8 KiB
+   0x4b3fe000: 0x474f4c55            # "ULOG": the firmware mapped this window
 
-For R5_1 the mailbox is at ``0xFFEBFFF4``.
+The last message Linux sent the core is still in its IPI buffer,
+``0xFF990600`` for R5_0 and ``0xFF990640`` for R5_1: ``0x55490002`` followed
+by the address and size if it was the window, ``0x55490001`` if it was a
+request.
 
 When it goes wrong
 ------------------
 
 ``no doorbell from the R5 within 1 s``
    The core is not running, is running other firmware, or crashed. Check
-   ``/sys/class/remoteproc/remoteproc<n>/state``. A crash cannot be seen from
-   Linux yet: exceptions stop the core in an endless loop.
+   ``/sys/class/remoteproc/remoteproc<n>/state``, and the crash record (see
+   :doc:`../internals/crashes`).
 
 The answer is ``0x00000000`` or an old value
    The core answered without running the handler: it has no usable window.
-   Check the mailbox as above. An address that does not match sysfs, or a
-   magic that is missing, points at a firmware/module mismatch.
+   Check the log magic as above, and ``dmesg`` for ``ucube_lkm`` warnings: a
+   missing ``ucube,rproc`` in the device tree means a core started after the
+   module loaded never got its window.
 
 ``failed to set RPU Boot address`` when starting the core
    The ELF entry point is not 0. The linker script sets it to the vector

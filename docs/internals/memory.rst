@@ -50,9 +50,8 @@ Linker scripts
      MEMORY
      {
          ATCM (rwx) : ORIGIN = 0x00000000, LENGTH = 64K
-         BTCM (rw)  : ORIGIN = 0x00020000, LENGTH = 64K - 12 - 32
-         CRASH (rw) : ORIGIN = 0x00020000 + 64K - 12 - 32, LENGTH = 32
-         MAILBOX (rw) : ORIGIN = 0x00020000 + 64K - 12, LENGTH = 12
+         BTCM (rw)  : ORIGIN = 0x00020000, LENGTH = 64K - 32
+         CRASH (rw) : ORIGIN = 0x00020000 + 64K - 32, LENGTH = 32
      }
 
      REGION_ALIAS("REGION_BOOT", ATCM);
@@ -60,7 +59,6 @@ Linker scripts
      REGION_ALIAS("REGION_STACK", BTCM);
      REGION_ALIAS("REGION_DATA", BTCM);
      REGION_ALIAS("REGION_CRASH", CRASH);
-     REGION_ALIAS("REGION_MAILBOX", MAILBOX);
 
      INCLUDE r5_sections.ld
 
@@ -130,9 +128,6 @@ Section placement
    * - ``.crash_record``
      - CRASH
      - The crash record, ``NOLOAD``, see :doc:`crashes`.
-   * - ``.shm_mailbox``
-     - MAILBOX
-     - The shared memory mailbox, ``NOLOAD``, see :doc:`shared_memory`.
 
 ``.data`` and ``.bss`` are written while the program runs, but placing them in
 BTCM, not ATCM, keeps them off the instruction fetch path.
@@ -159,11 +154,10 @@ The resulting map of the skeleton's R5_0 image:
          0x23000                        __abort_stack       (1 KiB)
          0x23400                        __fiq_stack         (1 KiB)
          0x23800                        __undef_stack       (1 KiB)
-         0x23800  .data         0x03c
-         0x2383c  .bss          0x8d4   (2 KiB of it is the GIC handler table)
+         0x23800  .data         0x0d0
+         0x238d0  .bss          0x8c4   (2 KiB of it is the GIC handler table)
          ...      free (about 47 KiB)
-         0x2ffd4  .crash_record 32 bytes
-         0x2fff4  .shm_mailbox  12 bytes
+         0x2ffe0  .crash_record 32 bytes
 
 Each ``__*_stack`` symbol is the *top* of its stack; stacks grow down towards
 the previous symbol.
@@ -203,24 +197,22 @@ There is no heap: the firmware does not allocate memory at run time (see
 Program headers
 ~~~~~~~~~~~~~~~
 
-The linker emits four ``LOAD`` segments, which is what remoteproc acts on:
+The linker emits three ``LOAD`` segments, which is what remoteproc acts on:
 
 .. code-block:: text
 
    Type  Offset    VirtAddr    FileSiz  MemSiz   Flg
-   LOAD  0x001000  0x00000000  0x01740  0x01740  RWE    ATCM: code and constants
-   LOAD  0x003000  0x00020000  0x0383c  0x04110  RW     BTCM: stacks, .data, .bss
-   LOAD  0x000fd4  0x0002ffd4  0x00000  0x00020  RW     the crash record
-   LOAD  0x000ff4  0x0002fff4  0x00000  0x0000c  RW     the mailbox
+   LOAD  0x001000  0x00000000  0x02da8  0x02da8  RWE    ATCM: code and constants
+   LOAD  0x004000  0x00020000  0x038d0  0x04194  RW     BTCM: stacks, .data, .bss
+   LOAD  0x000fe0  0x0002ffe0  0x00000  0x00020  RW     the crash record
 
 remoteproc copies each segment's file contents to its address and zeroes the
 rest of its memory size. The stacks come before ``.data`` in the BTCM
 segment, so the ELF file carries them as 14 KiB of zeros; that only makes the
-file larger. So ``.bss``, the stacks, the crash record and the
-mailbox are
-zeroed at load, before the core starts. The firmware does not rely on that:
-``xil-crt0.S`` clears ``.bss`` itself, and the mailbox is initialised
-explicitly.
+file larger. So ``.bss``, the stacks and the crash record are zeroed at
+load, before the core starts. The firmware does not rely on that:
+``xil-crt0.S`` clears ``.bss`` itself, and ``panic_init()`` resets the crash
+record.
 
 .. _entry-point:
 
@@ -268,22 +260,6 @@ does not place it leaves it to the linker, which put it at address 0 and moved
 the vector table to ``0x28``: the core would have jumped into the note on
 reset. The section now has a place after ``.text``, and the assertion above
 guards against anything similar.
-
-The mailbox
-~~~~~~~~~~~
-
-The last 12 bytes of BTCM are taken out of the ``BTCM`` region and given to a
-``MAILBOX`` region holding only ``.shm_mailbox``. Being outside ``.data`` and
-``.bss``, it is never cleared by the startup code, and Linux can write it at a
-fixed global address. A second assertion pins it where the kernel module
-expects it:
-
-.. code-block:: text
-
-   ASSERT(ADDR(.shm_mailbox) == 0x2FFF4 && SIZEOF(.shm_mailbox) == 12,
-          "the shm mailbox must be the last 12 bytes of BTCM (0x2FFF4)")
-
-See :doc:`shared_memory` for what it holds.
 
 The MPU
 -------
@@ -418,8 +394,7 @@ of ``r5_<core>.ld``, which places:
 * in ATCM: the vectors, the boot code, ``.bootdata`` (written by
   ``Init_MPU()`` before the MPU is on) and functions marked ``TCM_CODE``;
 * in BTCM: the stacks, then variables marked ``TCM_DATA``, and at its end the
-  crash record and the mailbox, which Linux reaches through the core's global
-  TCM address;
+  crash record, which Linux reads through the core's global TCM address;
 * in the DDR code half: ``.text``, ``.rodata`` and the other read-only
   sections;
 * in the DDR data half: ``.data``, ``.sbss`` and ``.bss``.

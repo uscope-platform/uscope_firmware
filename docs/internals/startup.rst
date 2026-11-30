@@ -291,8 +291,8 @@ up the interrupt controller.
 
 #. Clears ``.sbss`` and ``.bss`` with word stores, from the linker symbols
    ``__sbss_start``/``__sbss_end`` and ``__bss_start__``/``__bss_end__``.
-   ``.data`` needs no copy: remoteproc loaded it in place. The shared memory
-   mailbox is outside ``.bss`` and is not cleared.
+   ``.data`` needs no copy: remoteproc loaded it in place. The crash record
+   is outside ``.bss`` and is not cleared.
 #. Sets the stack pointer to ``__stack`` again.
 #. ``bl __libc_init_array`` (newlib): runs ``.preinit_array``, ``_init``
    (from ``crti.o``/``crtn.o``) and ``.init_array``. C++ constructors of

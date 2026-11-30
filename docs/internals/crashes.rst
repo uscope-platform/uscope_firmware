@@ -75,7 +75,7 @@ request Linux was waiting for. Linux sees the core stop answering;
 The crash record
 ----------------
 
-32 bytes at the end of BTCM, just below the shared memory mailbox, in their
+The last 32 bytes of BTCM, in their
 own linker region (``CRASH``) and section (``.crash_record``), pinned by an
 assertion in ``r5_sections.ld``:
 
@@ -86,11 +86,11 @@ assertion in ``r5_sections.ld``:
      - R5 address
      - Linux address
    * - R5_0
-     - ``0x2FFD4``
-     - ``0xFFE2FFD4``
+     - ``0x2FFE0``
+     - ``0xFFE2FFE0``
    * - R5_1
-     - ``0x2FFD4``
-     - ``0xFFEBFFD4``
+     - ``0x2FFE0``
+     - ``0xFFEBFFE0``
 
 .. list-table::
    :header-rows: 1
@@ -132,8 +132,8 @@ while remoteproc keeps the core powered, which it does after a crash
 
 .. code-block:: console
 
-   $ for a in 0xFFE2FFD4 0xFFE2FFD8 0xFFE2FFDC 0xFFE2FFE0 0xFFE2FFE4 \
-              0xFFE2FFE8 0xFFE2FFEC 0xFFE2FFF0; do sudo devmem2 $a w | tail -1; done
+   $ for a in 0xFFE2FFE0 0xFFE2FFE4 0xFFE2FFE8 0xFFE2FFEC 0xFFE2FFF0 \
+              0xFFE2FFF4 0xFFE2FFF8 0xFFE2FFFC; do sudo devmem2 $a w | tail -1; done
 
 ``panic_init()`` clears the magic at boot; remoteproc also zeroes the region
 when it loads an image.

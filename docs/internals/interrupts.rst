@@ -1,5 +1,5 @@
-Interrupts and doorbells
-========================
+Interrupts and IPI messages
+===========================
 
 The interrupt controller
 ------------------------
@@ -82,10 +82,10 @@ same exception, without another entry and exit.
 
 Handlers run in IRQ mode, on the 1 KiB IRQ stack, with IRQs masked: they are
 never nested. They should be short; the event loop keeps its interrupt work to
-counting doorbells.
+queueing IPI messages.
 
-IPI doorbells
--------------
+IPI messages
+------------
 
 The ZynqMP **inter-processor interrupt** (IPI) block lets each processor ring
 others. It is organised in channels; each channel has its own register block
@@ -162,10 +162,56 @@ Per channel, as used by ``src/hal/ipi.c``:
 
 Acknowledging is how the sender learns that a doorbell was received: writing
 our ``ISR`` bit clears the sender's ``OBS`` bit. The Linux mailbox driver
-waits for it.
+waits for it before it sends the next message.
 
-A doorbell carries no data. The IPI block also has small message buffers;
-they are not used.
+Message buffers
+~~~~~~~~~~~~~~~
+
+Every doorbell carries a 32-byte message, ``struct ipi_msg``: a ``cmd`` word
+and 7 data words. The messages are the **management channel**; the
+application's data goes through the shared memory window.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 15 55
+
+   * - ``cmd``
+     - Direction
+     - Meaning
+   * - ``IPI_MSG_DOORBELL`` ``0x55490001``
+     - both
+     - The application's protocol has something in the window. No data.
+   * - ``IPI_MSG_SHM_WINDOW`` ``0x55490002``
+     - Linux to R5
+     - The core's window: ``data[0]`` address, ``data[1]`` size (see
+       :doc:`shared_memory`).
+
+The "UI" prefix makes a zeroed or stale buffer easy to tell from a message.
+The same definitions are in ``ucube_lkm.h`` (``struct ucube_ipi_msg``,
+``RPU_IPI_*``).
+
+The buffers are in a separate block, ``0xFF990000``–``0xFF990FFF``: a
+512-byte region per buffered channel, a 64-byte slot per destination, with
+the request at ``+0x00`` and the response at ``+0x20``, both written by the
+region's owner. Slot indices: RPU0 0, RPU1 1, APU 2, channel 7 3.
+
+.. list-table:: Buffers used with Linux
+   :header-rows: 1
+
+   * - Core
+     - Linux to core (read by the R5)
+     - Core to Linux (written by the R5)
+   * - R5_0
+     - ``0xFF990600``
+     - ``0xFF9900C0``
+   * - R5_1
+     - ``0xFF990640``
+     - ``0xFF9902C0``
+
+They are the ``local_request_region`` and ``remote_request_region`` of
+``ipi_7_to_ipi_1`` and ``ipi_7_to_ipi_2`` in the generated device tree, which
+the kernel's mailbox driver maps. Responses are not used. The block is inside
+the MPU's ``0xFF000000`` Device region (see :doc:`memory`).
 
 The driver
 ~~~~~~~~~~
@@ -175,40 +221,54 @@ from ``R5_CORE``; any other value is a compile error.
 
 ``ipi_init()``
    #. ``IDR = 0x0F0F0301``: mask every source. Only Linux will be unmasked.
-   #. ``ISR = 0x0F0F0301``: drop doorbells left from before the firmware
-      started, including one Linux may have sent while the core was stopped.
+   #. ``ISR = 0x0F0F0301 & ~IPI_LINUX``: drop doorbells others left pending,
+      but **keep Linux's**: ``ucube_lkm`` sends the window as remoteproc
+      starts the core, possibly before the firmware gets here, and that
+      message is still waiting in its buffer.
    #. Connects the channel's GIC interrupt to ``ipi_irq()``, at the default
       priority.
    #. ``IER = IPI_LINUX``: unmask Linux.
-   #. Enables the GIC interrupt.
+   #. Enables the GIC interrupt. A pending message fires as soon as IRQs
+      are enabled.
 
 ``ipi_irq()``, in interrupt context
-   #. ``sources = ISR & ~IMR``.
-   #. ``ISR = sources``: acknowledge at once, so Linux's send completes. A
-      doorbell that arrives later sets ``ISR`` again and raises a new
-      interrupt; nothing is lost between reading and acknowledging, because
-      only the bits that were read are written back.
-   #. If Linux rang, increments a counter, ``rung``, and executes ``sev`` to
-      wake a background waiting in ``wfe`` (see :doc:`event_loop`).
+   For each peer (only Linux for now) whose bit is set in ``ISR & ~IMR``:
 
-``ipi_take()``
-   Compares ``rung`` with the count it last returned. If they differ, it
-   records the new count and returns ``true``. Several doorbells that arrive
-   before the next call are thus **merged into one**: a doorbell carries no
-   data, so the shared memory says what to do, however many times Linux rang.
-   Only the interrupt handler writes ``rung`` and only ``ipi_take()`` writes
-   its own copy, and a 32-bit read is atomic, so no doorbell can be lost
-   between them.
+   #. If its queue (4 messages) is full: mask the source with ``IDR`` and
+      leave the doorbell **unacknowledged**. Linux then waits instead of
+      overwriting a message nobody has read.
+   #. Otherwise copy the 32 bytes out of the buffer, **then** acknowledge
+      (``ISR`` bit): once acknowledged, Linux may write its next message.
+      Both are Device accesses, so they happen in program order.
+   #. ``dmb``, advance the queue's ``head``.
 
-``ipi_notify(dest)``
-   Executes a ``dsb``, then writes ``dest`` to ``TRIG``. The ``dsb`` makes
-   every earlier write, to the shared memory window in particular, complete
-   before the doorbell leaves, so Linux never reads stale data after being
-   rung. ``ipi_notify_linux()`` is ``ipi_notify(IPI_LINUX)``.
+   Then ``sev``, to wake a background waiting in ``wfe`` (see
+   :doc:`event_loop`).
+
+``ipi_receive(src, msg)``
+   Takes the oldest queued message from ``src``, or returns ``false``. Then
+   writes the source's bit to ``IER``: if the queue was full, this unmasks it
+   and a doorbell left pending fires again at once. The queue has one
+   producer (the interrupt) and one consumer (the background), each writing
+   only its own index, so it needs no lock.
+
+``ipi_send(dest, msg)``
+   Waits for ``OBS & dest`` to clear: the destination's buffer still holds
+   our previous message until it acknowledges. It gives up after a million
+   polls (tens of milliseconds), returning ``-1`` without sending, so a
+   firmware whose Linux side is not listening does not hang. Then it writes
+   the 32 bytes into the buffer, executes a ``dsb`` and writes ``dest`` to
+   ``TRIG``. The ``dsb`` makes every earlier write, to the shared memory
+   window in particular, complete before the doorbell leaves, so Linux never
+   reads stale data. ``ipi_send_cmd(dest, cmd)`` sends a message with only a
+   command.
 
 ``ipi_busy(dest)``
-   ``OBS & dest``: true while a doorbell to ``dest`` has not been
+   ``OBS & dest``: true while a message to ``dest`` has not been
    acknowledged yet.
+
+The peers are a table in ``ipi.c``: a mask bit and the two buffer addresses
+each. Another sender, such as the other R5 core, is one more entry.
 
 The Linux side
 ~~~~~~~~~~~~~~
@@ -217,12 +277,20 @@ The Linux side
 IPI registers through the secure firmware. Per core it requests two mailbox
 channels, ``tx_<core>`` and ``rx_<core>``:
 
-* to ring the core (``IOCTL_RING_RPU`` on ``/dev/uscope_shm_<core>``) it sends
-  an empty message on ``tx_<core>``;
-* when the core rings, the mailbox driver calls the module's receive callback,
-  in interrupt context. The callback acknowledges the doorbell (an empty send
-  on ``rx_<core>``: without it the next doorbell never arrives), lets the
-  shared memory code answer it if it was a request for the window (see
-  :doc:`shared_memory`), and otherwise counts it and wakes readers of
+* to ring the core (``IOCTL_RING_RPU`` on ``/dev/uscope_shm_<core>``) it
+  sends an ``IPI_MSG_DOORBELL`` message on ``tx_<core>``. Every send carries
+  a message: an empty one would leave the previous message in the buffer, and
+  the core would act on it again. The mailbox framework queues a pointer to
+  the message, so the module builds its messages once and keeps them;
+* when the core sends, the mailbox driver copies the buffer and calls the
+  module's receive callback, in interrupt context. The callback acknowledges
+  (an empty send on ``rx_<core>``: without it the next message never
+  arrives), then counts an ``IPI_MSG_DOORBELL`` and wakes readers of
   ``/dev/uscope_shm_<core>``. ``read()`` returns the count as a ``uint32_t``
-  and ``poll()`` reports it as readable.
+  and ``poll()`` reports it as readable. Unknown commands are logged.
+* the window is pushed with ``IPI_MSG_SHM_WINDOW`` from a remoteproc start
+  hook (see :doc:`shared_memory`).
+
+The mailbox nodes must describe the message buffers (``reg`` and
+``reg-names``, as the generated ZynqMP device tree does); without them the
+driver works doorbell-only and the module logs that messages have no buffer.

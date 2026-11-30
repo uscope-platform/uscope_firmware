@@ -1,7 +1,7 @@
 // event_loop.hpp - background event loop of an R5 core
 //
 // Owns the plumbing between this core and Linux: interrupt controller, IPI
-// doorbell, shared memory window and its mailbox handshake. main() creates
+// messages, and the shared memory window Linux announces through them. main() creates
 // one, registers the application's callbacks and calls run(), which never
 // returns:
 //
@@ -19,8 +19,12 @@
 // A request handler gets the start of the shared memory window's application
 // area as the message type it declares; the loop only calls it once a window
 // is mapped, and checks at compile time that the type fits in the smallest
-// application area. Linux is answered with a doorbell when the handler
-// returns.
+// application area. Linux is answered with a doorbell message when the
+// handler returns.
+//
+// IPI messages (ipi.h) are the management channel: Linux pushing the window,
+// and the doorbell saying a request is in the window.
+// The application's own data only ever goes through the window.
 //
 // Callbacks are plain function pointers with a context pointer for the
 // application's state: no heap. They run in the loop, not in interrupt
@@ -30,7 +34,9 @@
 #define USCOPE_EVENT_LOOP_HPP
 
 #include <cstddef>
+#include <cstdint>
 
+#include "ipi.h"
 #include "shm.h"
 
 namespace uscope {
@@ -50,7 +56,7 @@ public:
     EventLoop(const EventLoop &) = delete;
     EventLoop &operator=(const EventLoop &) = delete;
 
-    // A request from Linux: it rang and left a Msg at the start of the shared
+    // A request from Linux: it sent a doorbell message and left a Msg at the start of the shared
     // memory window's application area. Register before run(); a later call
     // replaces the handler.
     template <typename Msg>
@@ -65,7 +71,7 @@ public:
 
     void on_window(WindowHandler handler, void *ctx = nullptr);
 
-    // Set up the hardware, say hello to Linux and serve events forever
+    // Set up the hardware and serve events forever
     [[noreturn]] void run();
 
 private:
@@ -80,8 +86,10 @@ private:
     }
 
     void init();
-    void wait_for_doorbell();
-    void handle_doorbell();
+    void wait_for_message(ipi_msg &msg);
+    void handle_message(const ipi_msg &msg);
+    void map_window(std::uint32_t addr, std::uint32_t size);
+    void serve_request();
 
     RequestCall request_call_ = nullptr;
     void (*request_handler_)() = nullptr;

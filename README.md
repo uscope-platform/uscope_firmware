@@ -46,9 +46,14 @@ R5.
 ### Shared memory
 
 `ucube_lkm` allocates each core's shared memory window when it loads, so the
-firmware learns the address at run time. The module writes it into a 12-byte
-mailbox in the last bytes of the core's BTCM, then rings the core. See
-`src/hal/shm.h` for the handshake. Nothing needs configuring at build time.
+firmware learns the address at run time: the module pushes it to the core in
+an IPI message every time remoteproc starts the core, and again when the
+module loads if the core is already running. For that the module needs each
+core's remoteproc node in the uScope device tree node (`ucube,rproc`). See
+`src/hal/ipi.h` for the messages. Nothing needs configuring at build time.
+
+IPI messages are the management channel (the window, "a request is
+waiting"); the application's own data goes through the window.
 
 ### Using a compiler that is not in PATH
 
@@ -80,7 +85,7 @@ your local one).
 
 `docs/` is a Sphinx site: usage (the shared memory echo example) and a
 detailed internals section (boot sequence, memory map, MPU, interrupts, the
-shared memory handshake, the event loop). It needs `sphinx-build`, the
+IPI messages and the shared memory window, the event loop). It needs `sphinx-build`, the
 packages in `docs/requirements.txt` and Graphviz (`dot`):
 
 ```sh
@@ -93,9 +98,9 @@ cmake --build --preset r5 --target docs     # -> build/docs/index.html
   registers the application's callbacks (`on_request`, `on_window`) and runs
   it
 - `src/core/`: `EventLoop` (C++), the background loop that owns the
-  interrupt setup, the doorbell and the shared memory handshake with Linux
-- `src/hal/`: register-level drivers (C): GIC, IPI doorbell, shared memory
-  window and mailbox
+  interrupt setup, the IPI messages and the shared memory window
+- `src/hal/`: register-level drivers (C): GIC, IPI messages, shared memory
+  window
 - `src/runtime/`: C library and C++ runtime support. No allocation at run
   time: allocating code fails to link, and there is no heap. `panic()`: every
   fatal error, a System stack overflow included, stops the core and leaves a

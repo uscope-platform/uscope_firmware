@@ -21,12 +21,14 @@ firmware and allocates the memory they share with it:
   ``/sys/class/remoteproc``. The cores appear as ``ffe00000.r5f`` (R5_0) and
   ``ffe90000.r5f`` (R5_1), named after their ATCM's global address.
 * **ucube_lkm**, the uScope kernel module, allocates one shared memory window
-  per core in DDR, rings the cores' IPI doorbells and exposes both to
-  userspace as ``/dev/uscope_shm_<core>``.
+  per core in DDR, exchanges IPI messages with the cores, pushes each core its
+  window from a remoteproc start hook, and exposes the window and the
+  doorbells to userspace as ``/dev/uscope_shm_<core>``.
 
 The firmware does not use OpenAMP, rpmsg, libmetal or a remoteproc resource
-table. The doorbell and the window are all the communication there is, and
-the protocol on top of them belongs to the application.
+table. The IPI messages (management) and the window (the application's data)
+are all the communication there is, and the protocol in the window belongs to
+the application.
 
 .. graphviz::
    :caption: Who talks to whom. Dashed: memory accesses; solid: interrupts
@@ -53,16 +55,16 @@ the protocol on top of them belongs to the application.
        subgraph cluster_rpu {
            label="RPU core n"; fontname="sans-serif"; fontsize=12;
            fw [label="firmware\n(EventLoop + application)"];
-           tcm [label="TCM\nATCM: code\nBTCM: data, stacks, mailbox"];
+           tcm [label="TCM\nATCM: code\nBTCM: data, stacks, crash record"];
            fw -> tcm [style=dashed];
        }
 
-       lkm -> ipi [dir=both, label=" doorbells"];
+       lkm -> ipi [dir=both, label=" messages:\n window, doorbells"];
        ipi -> fw [dir=both];
        app -> ddr [style=dashed, label=" mmap"];
        fw -> ddr [style=dashed];
        rproc -> tcm [label=" loads ELF,\n starts core"];
-       lkm -> tcm [style=dashed, label=" writes\n mailbox"];
+       rproc -> lkm [label=" start hook"];
    }
 
 Source layout
@@ -79,12 +81,12 @@ Source layout
        callbacks, runs the loop.
    * - ``src/core/``
      - ``uscope::EventLoop`` (C++): the background loop that owns the
-       interrupt setup, the doorbell and the shared memory handshake
+       interrupt setup, the IPI messages and the shared memory window
        (:doc:`event_loop`).
    * - ``src/hal/``
      - Register-level drivers in C, written for this firmware: the RPU
        interrupt controller (``gic``), the core's IPI channel (``ipi``) and
-       the shared memory window and its mailbox (``shm``)
+       the shared memory window (``shm``)
        (:doc:`interrupts`, :doc:`shared_memory`).
    * - ``src/runtime/``
      - C library and C++ runtime support: no allocation at run time

@@ -14,53 +14,9 @@
 
 #define SHM_ATTRIB      (NORM_SHARED_NCACHE | PRIV_RW_USER_RW | EXECUTE_NEVER)
 
-/* In its own section, placed at the end of BTCM by the linker script */
-__attribute__((section(".shm_mailbox"), used))
-static volatile struct shm_mailbox mailbox;
-
 static volatile uint8_t *shm_window;
 static size_t shm_window_size;
 static uint32_t shm_region = 0xFFU;     /* MPU region of the window, 0xFF = none */
-
-static inline void dmb(void)
-{
-    __asm__ volatile("dmb" ::: "memory");
-}
-
-void shm_mailbox_init(void)
-{
-    mailbox.addr = 0U;
-    mailbox.size = 0U;
-    dmb();
-    mailbox.magic = SHM_MAILBOX_MAGIC;  /* last: the mailbox is now empty and valid */
-    dmb();
-}
-
-int shm_mailbox_check(void)
-{
-    /* Last announcement we could not use, so it is rejected only once */
-    static uint32_t rejected_addr, rejected_size;
-    uint32_t addr = mailbox.addr;
-    uint32_t size;
-
-    if (addr == 0U)
-        return 0;
-
-    dmb();                  /* Linux writes size before addr: read it after */
-    size = mailbox.size;
-
-    if (addr == (uintptr_t)shm_window && size == shm_window_size)
-        return 0;
-    if (addr == rejected_addr && size == rejected_size)
-        return 0;
-
-    if (shm_init(addr, size) != 0) {
-        rejected_addr = addr;
-        rejected_size = size;
-        return -1;
-    }
-    return 1;
-}
 
 int shm_init(uintptr_t base, size_t size)
 {

@@ -9,10 +9,12 @@ Linux loads one firmware image per core through remoteproc. Each core then
 talks to the ``ucube_lkm`` kernel module (`uscope_module
 <https://github.com/uscope-platform/uscope_module>`_) through two channels:
 
-* an **IPI doorbell**, a hardware interrupt in each direction that says
-  "look at the shared memory";
+* **IPI messages**, a hardware interrupt in each direction carrying a
+  32-byte message: the management channel, which pushes the core its window
+  and says "look at the shared memory";
 * a **shared memory window** in DDR, allocated by the kernel module at load
-  time and announced to the core at run time.
+  time and pushed to the core whenever remoteproc starts it. The
+  application's protocol lives here.
 
 Features
 --------
@@ -31,11 +33,11 @@ Features
   AMD's standalone BSP (MIT), stripped of everything that needs generated
   headers.
 * **Dynamic shared memory.** The kernel allocates each core's window wherever
-  it likes; the firmware learns the address from a 12-byte mailbox in its own
-  TCM, and picks up a new window when the module is reloaded.
+  it likes and pushes the address to the core in an IPI message every time
+  remoteproc starts it, and again when the module is reloaded.
 * **A small C++ event loop.** The application registers typed request
-  handlers; the loop owns the interrupts, the doorbell and the handshake. No
-  heap, exceptions or RTTI.
+  handlers; the loop owns the interrupts and the IPI messages. No heap,
+  exceptions or RTTI.
 
 Quick start
 -----------

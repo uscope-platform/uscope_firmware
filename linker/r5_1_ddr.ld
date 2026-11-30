@@ -18,12 +18,10 @@
 MEMORY
 {
     ATCM (rwx) : ORIGIN = 0x00000000, LENGTH = 64K
-    BTCM (rw)  : ORIGIN = 0x00020000, LENGTH = 64K - 12 - 32
+    BTCM (rw)  : ORIGIN = 0x00020000, LENGTH = 64K - 32
 
-    /* The crash record and the mailbox, read and written by Linux through
-     * 0xFFEBFFD4 and 0xFFEBFFF4: see r5_1.ld */
-    CRASH (rw) : ORIGIN = 0x00020000 + 64K - 12 - 32, LENGTH = 32
-    MAILBOX (rw) : ORIGIN = 0x00020000 + 64K - 12, LENGTH = 12
+    /* The crash record, read by Linux at 0xFFEBFFE0: see r5_1.ld */
+    CRASH (rw) : ORIGIN = 0x00020000 + 64K - 32, LENGTH = 32
 
     DDR_CODE (rx) : ORIGIN = 0x0A000000, LENGTH = 4M
     DDR_DATA (rw) : ORIGIN = 0x0A400000, LENGTH = 4M
@@ -34,7 +32,6 @@ REGION_ALIAS("REGION_CODE", DDR_CODE);
 REGION_ALIAS("REGION_STACK", BTCM);
 REGION_ALIAS("REGION_DATA", DDR_DATA);
 REGION_ALIAS("REGION_CRASH", CRASH);
-REGION_ALIAS("REGION_MAILBOX", MAILBOX);
 
 /* For Init_MPU(): one MPU region per half */
 __r5_ddr_code_start = ORIGIN(DDR_CODE);

@@ -4,21 +4,18 @@ Limitations and design decisions
 Known limitations
 -----------------
 
-Module reload runs a request on the freed window
-   When ``ucube_lkm`` is reloaded while a core runs, its check-in doorbell
-   reaches the core before the new window is announced, and the core runs the
-   request handler on the old window, which the kernel has already freed (see
-   :doc:`shared_memory`). Two possible fixes: make the check-in recognisable
-   (for example, the module zeroes ``addr`` in the mailbox before ringing,
-   which needs a safe way to know the core is running, such as asking
-   remoteproc), or have the firmware treat the first doorbell after a quiet
-   period as a check-in. Until then, stop the cores before reloading the
-   module.
+The window needs the remoteproc hook
+   ``ucube_lkm`` sends a core its window from a remoteproc start hook, found
+   through ``ucube,rproc`` in the device tree (see :doc:`shared_memory`). If
+   the property is missing, or the remoteproc driver has not probed when the
+   module loads, the module warns and sends the window only at load: a core
+   started or restarted later gets none until the module is reloaded.
 
 No doorbell on a crash
-   ``panic()`` records why the core stopped (:doc:`crashes`) but does not ring
-   Linux: a doorbell would look like the answer to a pending request. Linux
-   learns of a crash by timing out, then reads the crash record or the log.
+   ``panic()`` records why the core stopped (:doc:`crashes`) but does not tell
+   Linux. Linux learns of a crash by timing out, then reads the crash record
+   or the log. Now that every doorbell carries a typed message, a crash
+   message is possible: it would not be mistaken for an answer.
 
 Only the System stack is guarded
    The unmapped memory below BTCM catches the System stack overflowing. The
@@ -42,13 +39,14 @@ Logging from the background only
 No feedback on a refused window
    If the firmware refuses an announced window, Linux is not told. With the
    module's 1 MiB cap this does not happen, but a mismatch between firmware
-   and module would go unnoticed except through the mailbox (see
-   :doc:`../usage/echo`).
+   and module would only show as requests answered without running the
+   handler, and in the log if an earlier window is still mapped.
 
 Split mode only
    Lockstep mode merges both cores' TCM into one 256 KiB space at different
    addresses, and runs one image on both cores. The linker scripts, the
-   mailbox addresses and the per-core IPI channels all assume split mode.
+   crash record addresses and the per-core IPI channels all assume split
+   mode.
 
 Peripheral registers are wide open
    The MPU keeps the R5 out of DDR (except the shared memory window and,
@@ -60,11 +58,12 @@ Peripheral registers are wide open
 Design decisions
 ----------------
 
-A doorbell and a window instead of rpmsg
+IPI messages and a window instead of rpmsg
    remoteproc can also set up virtio rings and rpmsg channels, described by a
    resource table in the firmware, with OpenAMP and libmetal on the R5 side.
-   That is a general message bus; the uScope's needs are a doorbell and a
-   block of shared memory, so the firmware and the kernel module implement
+   That is a general message bus; the uScope's needs are a small management
+   channel (the 32-byte IPI messages) and a block of shared memory for the
+   application's protocol, so the firmware and the kernel module implement
    exactly that and stay small.
 
 A hand-written BSP configuration
@@ -77,8 +76,9 @@ A hand-written BSP configuration
 The kernel allocates the window
    No ``reserved-memory`` carve-out in the device tree: the kernel module
    allocates the window like any other DMA buffer, and the firmware learns
-   where it is at run time. The cost is the mailbox handshake, and the 1 MiB
-   cap that comes from CMA's alignment.
+   where it is at run time, from an IPI message the module pushes whenever
+   remoteproc starts the core. The cost is that hook, and the 1 MiB cap that
+   comes from CMA's alignment.
 
 The window is uncached on both sides
    Simpler than cache maintenance, and fast enough for the control and status

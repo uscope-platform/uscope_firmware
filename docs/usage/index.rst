@@ -3,8 +3,8 @@ Usage
 
 An application is a set of callbacks registered with the
 :cpp:class:`uscope::EventLoop` in ``src/main.cpp``. The loop does the rest:
-it sets up the interrupts and the doorbell, gets the shared memory window from
-Linux, and calls the application when Linux sends a request.
+it sets up the interrupts and the IPI channel, maps the shared memory window
+Linux sends it, and calls the application when Linux sends a request.
 
 The echo example walks through a complete round trip, from the firmware
 handler to the Linux program that drives it; the next page shows how to read

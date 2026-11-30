@@ -11,7 +11,6 @@
  *   REGION_STACK    all stacks (first), TCM_DATA variables    (BTCM)
  *   REGION_DATA     data, bss                                 (BTCM or DDR)
  *   REGION_CRASH    crash record, read by Linux after a panic (end of BTCM)
- *   REGION_MAILBOX  shared memory mailbox for Linux          (end of BTCM)
  * The TCM-only scripts (r5_<core>.ld) alias BOOT and CODE to ATCM, STACK and
  * DATA to BTCM; the DDR scripts (r5_<core>_ddr.ld, R5_DDR=ON) put CODE and
  * DATA in the two halves of the core's DDR carve-out.
@@ -219,35 +218,19 @@ SECTIONS
         KEEP (*(.crash_record))
     } > REGION_CRASH
 
-    /* ---- REGION_MAILBOX ---------------------------------------------- */
-
-    /*
-     * Shared memory mailbox (struct shm_mailbox, shm.c). Written by Linux
-     * through the core's global TCM address. It has no file contents (remoteproc
-     * zeroes it on load) and the startup code does not clear it: the firmware
-     * initialises it itself, in shm_mailbox_init().
-     */
-    .shm_mailbox (NOLOAD) : {
-        KEEP (*(.shm_mailbox))
-    } > REGION_MAILBOX
-
     /DISCARD/ : {
         *(.note.GNU-stack)
         *(.gnu_debuglink)
     }
 }
 
-/* ucube_lkm writes the mailbox at BTCM offset 0xFFF4: keep both sides in step */
-ASSERT(ADDR(.shm_mailbox) == 0x2FFF4 && SIZEOF(.shm_mailbox) == 12,
-       "the shm mailbox must be the last 12 bytes of BTCM (0x2FFF4)")
-
 /* The R5 takes exceptions at address 0 (LOVEC): nothing may come first */
 ASSERT(_vector_table == ORIGIN(REGION_BOOT) && ORIGIN(REGION_BOOT) == 0,
        "the vector table must be at address 0")
 
-/* Linux reads the crash record at BTCM offset 0xFFD4: keep both sides in step */
-ASSERT(ADDR(.crash_record) == 0x2FFD4 && SIZEOF(.crash_record) == 32,
-       "the crash record must be the 32 bytes below the mailbox (0x2FFD4)")
+/* Linux reads the crash record at BTCM offset 0xFFE0: keep both sides in step */
+ASSERT(ADDR(.crash_record) == 0x2FFE0 && SIZEOF(.crash_record) == 32,
+       "the crash record must be the last 32 bytes of BTCM (0x2FFE0)")
 
 /* The System stack must start at the bottom of BTCM: the unmapped hole below is its guard */
 ASSERT(_stack_end == ORIGIN(REGION_STACK),

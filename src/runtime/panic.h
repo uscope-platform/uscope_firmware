@@ -39,9 +39,9 @@ enum panic_reason {
 };
 
 /*
- * The crash record: the last 44..12 bytes of BTCM, just below the shared
- * memory mailbox. R5 address 0x2FFD4; Linux reads it at 0xFFE2FFD4 (R5_0)
- * or 0xFFEBFFD4 (R5_1) while the core is powered.
+ * The crash record: the last 32 bytes of BTCM. R5 address 0x2FFE0; Linux
+ * reads it at 0xFFE2FFE0 (R5_0) or 0xFFEBFFE0 (R5_1) while the core is
+ * powered.
  *
  * Cleared at boot; `magic` is written last, so a record with the magic is
  * complete.
