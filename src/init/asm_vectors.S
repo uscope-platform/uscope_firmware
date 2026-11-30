@@ -93,8 +93,27 @@ IRQHandler:					/* IRQ vector handler */
 	subs	pc, lr, #4			/* adjust return */
 FIQHandler:					/* FIQ vector handler */
 	stmdb	sp!,{r0-r3,r12,lr}		/* state save from compiled code */
+	/*
+	 * uScope: save the floating point registers too, as IRQHandler does.
+	 * FIQ interrupts IRQ handlers and the background, and the handler is
+	 * compiled code that may use the FPU (R5_1's PL interrupt).
+	 */
+#ifndef __SOFTFP__
+	vpush {d0-d7}				/* Store floating point registers */
+	vmrs r1, FPSCR
+	push {r1}
+	vmrs r1, FPEXC
+	push {r1}
+#endif
 FIQLoop:
 	bl	FIQInterrupt			/* FIQ vector */
+#ifndef __SOFTFP__
+	pop 	{r1}				/* Restore floating point registers */
+	vmsr    FPEXC, r1
+	pop 	{r1}
+	vmsr    FPSCR, r1
+	vpop    {d0-d7}
+#endif
 	ldmia	sp!,{r0-r3,r12,lr}		/* state restore from compiled code */
 	subs	pc, lr, #4			/* adjust return */
 

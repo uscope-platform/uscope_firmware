@@ -164,14 +164,51 @@ handlers.
 The foreground core
 -------------------
 
-The PL's interrupts reach the RPU GIC as IDs 121–128 (``pl_ps_irq0[7:0]``)
-and 136–143 (``pl_ps_irq1[7:0]``). R5_1 connects them like any other:
+R5_1 takes its PL interrupt on its own FIQ: Vivado's "RPU legacy" signal
+``nfiq1_lpd_rpu`` is wired to R5_1's nFIQ pin (``nfiq0_lpd_rpu`` to R5_0's),
+bypassing both GICs, so Linux never sees it and no device tree entry is
+needed (``src/hal/fiq.h``):
+
+.. code-block:: cpp
+
+   fiq_connect(on_pl_event, &state);   // replaces panic's "unexpected exception"
+   fiq_enable();                       // cpsie f: masked from reset
+
+* **Active low, level-sensitive.** The PL holds nFIQ low until the handler
+  has serviced the source, usually by writing a register of the PL design
+  over LPD-PL (``0x80000000`` up, mapped by the MPU). A source the handler
+  does not clear makes the core re-enter the handler endlessly.
+* **One source.** nIRQ shares the core's IRQ input with the GIC, so in
+  practice there is one legacy line per core; several PL sources would be
+  combined in the PL, and the handler would read which one fired.
+* **It pre-empts everything.** FIQ interrupts IRQ handlers (IPI) and the
+  background. The handler must not touch what they share (no ``printf``,
+  no IPI, nothing of the event loop's) unless both sides mask FIQ around it
+  (``fiq_disable()``; ``irq_disable()`` only masks IRQ).
+* **Fast and in TCM.** No interrupt controller to acknowledge: the entry is
+  ``FIQHandler`` and ``FIQInterrupt``, both in ATCM, then the handler. The
+  entry saves ``d0``–``d7``, ``FPSCR`` and ``FPEXC`` like the IRQ entry, so
+  the handler may use floating point. It runs on the 1 KiB FIQ stack.
+
+Tested on the board with a FIQ handler that only counted: ``sampling_sync``
+of a test design (a 10 ns pulse every 3 µs, 333 kHz) on
+``nfiq1_lpd_rpu``, inverted in the PL, came in at the full rate within the
+accuracy of a hand-timed 10 s window, with the background still answering
+messages. A bare pulse can still be missed if it ends while the core is in a
+long instruction (a device access, the FPU save) or has FIQ masked; a real
+design latches the event in a PL interrupt controller that holds nFIQ until
+the handler acknowledges it.
+
+Other PL interrupts can still come through the RPU GIC, as IDs 121–128
+(``pl_ps_irq0[7:0]``) and 136–143 (``pl_ps_irq1[7:0]``); ``pl_ps_irq0[0]``
+(121) is ``ucube_lkm``'s. R5_1 connects them like any other, e.g.
+``pl_ps_irq0[1]``:
 
 .. code-block:: cpp
 
    gic_init();
-   gic_connect(121, on_adc_ready, &state, 0x40);
-   gic_enable(121);
+   gic_connect(122, on_adc_ready, &state, 0x40);
+   gic_enable(122);
    loop.run();             // enables IRQs
 
 ``gic_connect()`` routes the interrupt to the calling core only

@@ -46,7 +46,8 @@ What ends in ``panic()``
        or already destroyed
    * - 9
      - unexpected exception
-     - SVC or FIQ: nothing in the firmware uses them
+     - SVC, or a FIQ nothing connected (an application connects FIQ to its PL
+       interrupt handler with ``fiq_connect()``)
 
 The CPU exceptions reach ``panic.c`` through the BSP's exception table:
 ``panic_init()`` registers its handlers with

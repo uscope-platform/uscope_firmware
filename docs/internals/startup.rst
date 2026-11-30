@@ -272,8 +272,9 @@ reset, loads ``_boot``.
    taken instead of left pending.
 #. ``b _startup``.
 
-IRQs and FIQs stay masked: nothing enables them until the event loop has set
-up the interrupt controller.
+IRQs and FIQs stay masked: nothing enables IRQs until the event loop has set
+up the interrupt controller, and FIQ only once an application has connected
+a handler to it and unmasked it (``fiq_enable()``).
 
 ``_startup`` (``xil-crt0.S``)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -343,7 +344,8 @@ The vector table's handlers, in ``asm_vectors.S``:
      - ``IRQHandler``, below.
    * - ``0x1C``
      - FIQ
-     - ``FIQHandler``: calls ``FIQInterrupt()``.
+     - ``FIQHandler``: saves the FPU registers like ``IRQHandler``, calls
+       ``FIQInterrupt()``.
 
 Each C entry point in ``vectors.c`` calls the handler registered for that
 exception in ``XExc_VectorTable`` (``xil_exception.c``), with the data
@@ -353,6 +355,8 @@ firmware replaces all of them before ``main()``:
 * IRQ: the interrupt controller's dispatcher (:doc:`interrupts`);
 * undefined instruction, prefetch abort, data abort, SVC and FIQ: the
   handlers in ``panic.c``, which stop the core and record why (:doc:`crashes`).
+  An application then replaces the FIQ one with its PL interrupt handler
+  (:doc:`scheduler`).
 
 ``IRQHandler`` saves ``r0``–``r3``, ``r12`` and ``lr``, plus the FPU's
 caller-saved registers ``d0``–``d7``, ``FPSCR`` and ``FPEXC``, so interrupt
