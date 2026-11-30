@@ -98,5 +98,5 @@ No allocation at run time
 C for the drivers, C++ for the rest
    The drivers are thin register code, easiest to read in C next to the
    BSP's. The event loop and the application get C++ for types and
-   templates (typed request handlers, compile-time size checks), without the
+   templates and type safety, without the
    parts that need a runtime: exceptions, RTTI, the heap.

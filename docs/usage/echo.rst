@@ -1,13 +1,14 @@
 Example: shared memory echo
 ===========================
 
-Linux writes a 32-bit number into the shared memory window and rings the
-core; the core writes the number back with its hex digits reversed and rings
-Linux. ``0x12345678`` comes back as ``0x87654321``.
+Linux sends the core an ``ipc_message`` of type ``ECHO_MSG`` carrying a
+32-bit number; the core's handler for that type replaces the number with its
+hex digits reversed, and the loop rings Linux back. ``0x12345678`` comes back
+as ``0x87654321``.
 
 It exercises every layer: IPI messages in both directions, the window
 push, the non-cacheable mapping of the window on the R5, and the
-event loop's request dispatch.
+event loop's dispatch on message type.
 
 The firmware side
 -----------------
@@ -19,17 +20,14 @@ The firmware side
    // R5 firmware entry point, called from xil-crt0.S once the CPU, MPU, caches
    // and C runtime are set up.
 
+   #include <cstddef>
    #include <cstdint>
 
    #include "event_loop.hpp"
 
    namespace {
 
-   // The request: what Linux leaves at the start of the window
-   struct Echo {
-       std::uint32_t in;
-       std::uint32_t out;
-   };
+   constexpr std::uint32_t ECHO_MSG = 1;    // 0 is IPC_MSG_VERSION, answered by the loop
 
    std::uint32_t reverse_hex(std::uint32_t v)
    {
@@ -42,9 +40,9 @@ The firmware side
        return r;
    }
 
-   void echo_request(volatile Echo &e, void *)
+   void echo(volatile ipc_message &msg, std::size_t, void *)
    {
-       e.out = reverse_hex(e.in);
+       msg.message_data[0] = reverse_hex(msg.message_data[0]);
    }
 
    } // namespace
@@ -53,32 +51,36 @@ The firmware side
    {
        uscope::EventLoop loop;
 
-       loop.on_request(echo_request);
+       loop.on_message(ECHO_MSG, echo);
 
        loop.run();
    }
 
 That is the whole application. The points that matter:
 
-* **The request type is the window.** ``on_request`` deduces ``Echo`` from the
-  handler's signature and hands over the start of the shared memory window as
-  a ``volatile Echo &``. There is no pointer, cast or size check in the
-  handler: the loop only calls it once a window is mapped, and a
-  ``static_assert`` rejects, at compile time, a request type that would not fit
-  in the smallest application area: 8 KiB, since windows are at least
-  16 KiB and the firmware keeps its log in the last 8.
+* **One handler per type.** ``on_message`` puts ``echo`` in the loop's
+  table for ``ECHO_MSG``. A request of any other type is answered by the
+  loop with ``IPC_MSG_ERROR`` (see :doc:`../internals/event_loop`).
+* **The reply goes over the request.** ``echo`` leaves ``message_type`` and
+  ``message_size`` as they are and rewrites the one data word. A handler
+  with a longer or shorter reply sets ``message_size``, up to the
+  ``capacity`` it is given (unused here, so unnamed).
+* **A robust handler checks the size.** ``echo`` trusts that the request
+  carries at least one word; one that cannot trust its sender checks
+  ``msg.message_size`` first. The loop has already checked that the size
+  fits in the window.
 * **``volatile``.** The window is memory Linux writes behind the compiler's
   back. Every access must really happen, in program order, so the reference is
   ``volatile``.
-* **The answer is the doorbell.** When ``echo_request`` returns, the loop rings
-  Linux. Its ``dsb`` makes sure the write to ``out`` has reached memory before
-  the doorbell does, so Linux never reads a stale answer.
-* **The context pointer.** The second parameter, ``void *``, is the ``ctx``
-  passed to ``on_request`` (``nullptr`` by default), for handlers that need
-  state. ``echo_request`` has none, so it leaves it unnamed.
+* **The answer is the doorbell.** When ``echo`` returns, the loop rings
+  Linux. Its ``dsb`` makes sure the reply has reached memory before the
+  doorbell does, so Linux never reads a stale answer.
+* **The context pointer.** The last parameter, ``void *``, is the ``ctx``
+  passed to ``on_message`` (``nullptr`` by default), for handlers that need
+  state.
 * **Time.** The handler runs in the main loop, not in the interrupt,
-  with IRQs enabled. It may take as long as it needs; doorbells that arrive
-  meanwhile are recorded and served afterwards.
+  with IRQs enabled. It may take as long as it needs; messages that arrive
+  meanwhile are queued and served afterwards.
 
 The Linux side
 --------------
@@ -89,16 +91,20 @@ for each core:
 
 .. code-block:: c
 
-   struct echo {                  /* must match Echo in the firmware */
-       uint32_t in;
-       uint32_t out;
+   struct ipc_message {           /* as in the firmware's src/core/ipc.h */
+       uint32_t message_type;
+       uint32_t message_size;
+       uint32_t message_data[];
    };
 
    fd = open("/dev/uscope_shm_0", O_RDWR | O_SYNC);
-   e = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+   m = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 
-   e->in = strtoul(argv[1], NULL, 16);
-   __sync_synchronize();          /* the number must land before the doorbell */
+   in = strtoul(argv[1], NULL, 16);
+   m->message_type = ECHO_MSG;
+   m->message_size = 4;
+   m->message_data[0] = in;
+   __sync_synchronize();          /* the message must land before the doorbell */
 
    ioctl(fd, IOCTL_RING_RPU);     /* ring the core */
 
@@ -108,11 +114,14 @@ for each core:
    read(fd, &n, sizeof(n));       /* doorbells received since the last read */
    __sync_synchronize();          /* read the answer only after the doorbell */
 
-   printf("0x%08x -> 0x%08x\n", e->in, e->out);
+   if (m->message_type == IPC_MSG_ERROR)
+       printf("refused: error %u for type %u\n", m->message_data[0], m->message_data[1]);
+   else
+       printf("0x%08x -> 0x%08x\n", in, m->message_data[0]);
 
 * ``mmap`` maps the core's window; the kernel maps it uncached on the Linux
   side too (it is a ``dma_alloc_coherent`` buffer).
-* ``ioctl(IOCTL_RING_RPU)`` (``4``) rings the core's IPI channel.
+* ``ioctl(IOCTL_RING_RPU)`` (``4``) sends the core a doorbell message.
 * ``poll`` returns when the core rings back; ``read`` returns, as a
   ``uint32_t``, how many doorbells arrived since the last ``read``.
 
@@ -173,6 +182,23 @@ Running it
       $ ./shm_echo 0xDEADBEBE 1
       0xdeadbebe -> 0xebebdaed
 
+   ``version`` asks a core what it runs (type 0, answered by the event loop
+   of any firmware): the application's version text, or the git commit it
+   was built from:
+
+   .. code-block:: console
+
+      $ ./shm_echo version 0
+      version: 62e66e8ad5b7-dirty
+      R5 log: version: 62e66e8ad5b7-dirty
+
+   ``raw TYPE SIZE`` sends any header, to see the error replies:
+
+   .. code-block:: console
+
+      $ ./shm_echo raw 7 0
+      refused: error 1 (unknown type) for type 7
+
 Checking the window
 -------------------
 
@@ -204,7 +230,11 @@ When it goes wrong
    ``/sys/class/remoteproc/remoteproc<n>/state``, and the crash record (see
    :doc:`../internals/crashes`).
 
-The answer is ``0x00000000`` or an old value
+``refused: error 1 for type 1``
+   The firmware has no handler for ``ECHO_MSG``: it is running the skeleton
+   ``main.cpp``, or another application.
+
+The answer is the number unchanged
    The core answered without running the handler: it has no usable window.
    Check the log magic as above, and ``dmesg`` for ``ucube_lkm`` warnings: a
    missing ``ucube,rproc`` in the device tree means a core started after the

@@ -1,34 +1,39 @@
 // event_loop.hpp - background event loop of an R5 core
 //
 // Owns the plumbing between this core and Linux: interrupt controller, IPI
-// messages, and the shared memory window Linux announces through them. main() creates
-// one, registers the application's callbacks and calls run(), which never
-// returns:
+// messages, and the shared memory window Linux pushes through them. main()
+// creates one, registers a handler per message type and calls run(), which
+// never returns:
 //
-//     struct Request { std::uint32_t in; std::uint32_t out; };
+//     enum : std::uint32_t { MSG_ADD_ONE = 1 };     // 0 is IPC_MSG_VERSION
 //
-//     void serve(volatile Request &req, void *ctx) { req.out = req.in + 1; }
+//     void add_one(volatile ipc_message &msg, std::size_t capacity, void *ctx)
+//     {
+//         msg.message_data[0] = msg.message_data[0] + 1;   // reply in place
+//     }
 //
 //     int main()
 //     {
 //         uscope::EventLoop loop;
-//         loop.on_request(serve);
+//         loop.on_message(MSG_ADD_ONE, add_one);
 //         loop.run();
 //     }
 //
-// A request handler gets the start of the shared memory window's application
-// area as the message type it declares; the loop only calls it once a window
-// is mapped, and checks at compile time that the type fits in the smallest
-// application area. Linux is answered with a doorbell message when the
-// handler returns.
+// A request is an ipc_message (ipc.h) at the start of the window's
+// application area: Linux writes it and sends an IPI doorbell. The loop calls
+// the handler registered for its message_type with the message itself; the
+// handler writes its reply over it (type, size, data) and the loop rings
+// Linux back. A message with no handler, or a size that does not fit, is
+// answered with IPC_MSG_ERROR. Type 0, IPC_MSG_VERSION, is answered by the
+// loop itself with the firmware's version text.
 //
 // IPI messages (ipi.h) are the management channel: Linux pushing the window,
-// and the doorbell saying a request is in the window.
-// The application's own data only ever goes through the window.
+// and the doorbell saying a request is in the window. The application's own
+// data only ever goes through the window.
 //
-// Callbacks are plain function pointers with a context pointer for the
-// application's state: no heap. They run in the loop, not in interrupt
-// context, so they may take their time.
+// Handlers are plain function pointers with a context pointer for the
+// application's state, in a fixed table: no heap. They run in the loop, not
+// in interrupt context, so they may take their time.
 
 #ifndef USCOPE_EVENT_LOOP_HPP
 #define USCOPE_EVENT_LOOP_HPP
@@ -36,66 +41,58 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "ipc.h"
 #include "ipi.h"
-#include "shm.h"
 
 namespace uscope {
 
 class EventLoop {
 public:
-    // Largest request type: the application area of the smallest window
-    // (SHM_MIN_SIZE, 16 KiB, minus the 8 KiB log area)
-    static constexpr std::size_t max_request_size = SHM_MIN_SIZE - SHM_LOG_SIZE;
+    // Handler for one message type. `msg` is the request, in the window;
+    // the reply goes over it. `capacity` is how many bytes of message_data
+    // the reply may use. A handler that leaves message_type and message_size
+    // alone replies with the same type and size.
+    using Handler = void (*)(volatile ipc_message &msg, std::size_t capacity, void *ctx);
 
-    // A new shared memory window was mapped: at boot, and again after a
-    // ucube_lkm reload, which allocates a new one. `window` and `size` are
-    // its application area.
-    using WindowHandler = void (*)(volatile void *window, std::size_t size, void *ctx);
+    // Most message types that can have a handler at once
+    static constexpr std::size_t max_handlers = 16;
 
     EventLoop() = default;
     EventLoop(const EventLoop &) = delete;
     EventLoop &operator=(const EventLoop &) = delete;
 
-    // A request from Linux: it sent a doorbell message and left a Msg at the start of the shared
-    // memory window's application area. Register before run(); a later call
-    // replaces the handler.
-    template <typename Msg>
-    void on_request(void (*handler)(volatile Msg &msg, void *ctx), void *ctx = nullptr)
-    {
-        static_assert(sizeof(Msg) <= max_request_size,
-                      "the request type does not fit in the smallest shared memory window");
-        request_call_ = &call_request<Msg>;
-        request_handler_ = reinterpret_cast<void (*)()>(handler);
-        request_ctx_ = ctx;
-    }
+    // Call `handler` for messages of `type`. Register before run(); a later
+    // call for the same type replaces its handler. Returns false if the table
+    // is full or `type` is reserved (IPC_MSG_VERSION, IPC_MSG_ERROR).
+    bool on_message(std::uint32_t type, Handler handler, void *ctx = nullptr);
 
-    void on_window(WindowHandler handler, void *ctx = nullptr);
+    // Text to answer IPC_MSG_VERSION with, instead of the git commit the
+    // firmware was built from. It is not copied: pass a string literal, or
+    // anything else that lives as long as the loop. nullptr restores the git
+    // commit.
+    void set_version(const char *text) { version_ = text; }
 
     // Set up the hardware and serve events forever
     [[noreturn]] void run();
 
 private:
-    // Calls a request handler of any message type, through a generic pointer
-    using RequestCall = void (*)(void (*handler)(), volatile void *window, void *ctx);
-
-    template <typename Msg>
-    static void call_request(void (*handler)(), volatile void *window, void *ctx)
-    {
-        reinterpret_cast<void (*)(volatile Msg &, void *)>(handler)(
-            *static_cast<volatile Msg *>(window), ctx);
-    }
+    struct Entry {
+        std::uint32_t type;
+        Handler handler;
+        void *ctx;
+    };
 
     void init();
     void wait_for_message(ipi_msg &msg);
     void handle_message(const ipi_msg &msg);
     void map_window(std::uint32_t addr, std::uint32_t size);
     void serve_request();
+    void reply_version(volatile ipc_message &msg, std::size_t capacity) const;
+    const Entry *find(std::uint32_t type) const;
 
-    RequestCall request_call_ = nullptr;
-    void (*request_handler_)() = nullptr;
-    void *request_ctx_ = nullptr;
-    WindowHandler window_handler_ = nullptr;
-    void *window_ctx_ = nullptr;
+    Entry handlers_[max_handlers] = {};
+    std::size_t n_handlers_ = 0;
+    const char *version_ = nullptr;
 };
 
 } // namespace uscope

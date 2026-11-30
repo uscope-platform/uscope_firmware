@@ -18,31 +18,31 @@ API
    set up by :cpp:func:`run`, so a loop object at namespace scope is fine too,
    whatever the order of static initialisation.
 
-   .. cpp:member:: static constexpr std::size_t max_request_size = 8192
+   .. cpp:type:: Handler = void (*)(volatile ipc_message &msg, std::size_t capacity, void *ctx)
 
-      The largest request type: the application area of the smallest window.
-      Defined as ``SHM_MIN_SIZE - SHM_LOG_SIZE``, 16 KiB minus the 8 KiB log
-      area (see :doc:`shared_memory`).
+      Handler for one message type. ``msg`` is the request, at the start of
+      the window's application area; the handler writes its reply over it:
+      ``message_type``, ``message_size`` and ``message_data``. ``capacity``
+      is how many bytes of ``message_data`` the reply may use. A handler that
+      leaves the header alone replies with the same type and size.
 
-   .. cpp:type:: WindowHandler = void (*)(volatile void *window, std::size_t size, void *ctx)
+   .. cpp:member:: static constexpr std::size_t max_handlers = 16
 
-      Called when a new shared memory window has been mapped: at boot, and
-      again after the kernel module is reloaded and allocates a new one.
-      ``window`` and ``size`` describe its application area.
+      The most message types that can have a handler at once.
 
-   .. cpp:function:: template<typename Msg> void on_request(void (*handler)(volatile Msg &msg, void *ctx), void *ctx = nullptr)
+   .. cpp:function:: bool on_message(std::uint32_t type, Handler handler, void *ctx = nullptr)
 
-      Registers the request handler. A request is an ``IPI_MSG_DOORBELL``
-      message from Linux; the handler gets the start of the
-      window's application area as a ``volatile Msg &``. ``Msg`` is deduced
-      from the handler, and a ``static_assert`` fails the build if
-      ``sizeof(Msg) > max_request_size``.
+      Calls ``handler`` for requests whose ``message_type`` is ``type``.
+      Register before :cpp:func:`run`; a later call for the same type
+      replaces its handler. Returns ``false`` if the table is full or
+      ``type`` is reserved: ``IPC_MSG_VERSION`` or ``IPC_MSG_ERROR``.
 
-      A later call replaces the handler.
+   .. cpp:function:: void set_version(const char *text)
 
-   .. cpp:function:: void on_window(WindowHandler handler, void *ctx = nullptr)
-
-      Registers the window handler. Optional. A later call replaces it.
+      Sets the text the loop answers ``IPC_MSG_VERSION`` with, instead of the
+      git commit the firmware was built from. The text is not copied: pass a
+      string literal, or anything that lives as long as the loop.
+      ``nullptr`` restores the git commit.
 
    .. cpp:function:: void run()
 
@@ -50,13 +50,63 @@ API
       messages forever.
 
 Handlers are plain function pointers, with a ``ctx`` pointer passed back to
-them for the application's state. Capture-less lambdas convert to function
-pointers, but ``on_request`` has to deduce ``Msg`` from a function pointer
-type, so pass a named function (or a lambda with an explicit template
-argument: ``loop.on_request<Echo>(+[](volatile Echo &e, void *) { ... })``).
+them for the application's state; capture-less lambdas convert to them. No
+``std::function``, no heap: the handlers live in a fixed table of
+``max_handlers`` entries in the object, searched linearly.
 
-No ``std::function``, no heap: handler storage is four pointers in the
-object.
+Messages
+--------
+
+A request is a ``struct ipc_message`` (``src/core/ipc.h``, plain C, so
+Linux userspace can include it):
+
+.. code-block:: c
+
+   struct ipc_message {
+       uint32_t message_type;      /* picks the handler */
+       uint32_t message_size;      /* bytes in message_data[], header excluded */
+       uint32_t message_data[];    /* payload, message_size bytes */
+   };
+
+The payload's length is variable: the window's application area minus the
+8-byte header, so at least 8184 bytes (windows are at least 16 KiB, minus
+the 8 KiB log area). The same structure is meant for the messages between
+the two cores.
+
+Two types are reserved, and answered by the loop itself:
+
+``IPC_MSG_VERSION`` (``0``)
+   The reply's payload is the firmware's version as ASCII text,
+   ``message_size`` bytes, not NUL-terminated: the text ``main()`` gave
+   :cpp:func:`set_version`, or else the git commit the firmware was built
+   from. The loop also writes ``version: <text>`` to the log. The request's
+   size and data are ignored. Every firmware built on
+   the loop answers it, so Linux can always ask what is running.
+
+``IPC_MSG_ERROR`` (``0xFFFFFFFF``)
+   The reply to a request the loop could not serve, with ``message_size`` 8
+   (below).
+
+The git commit is ``git describe --always --dirty --abbrev=12`` of the
+source tree, for example ``62e66e8ad5b7`` or ``62e66e8ad5b7-dirty`` with
+uncommitted changes. ``cmake/git_version.cmake`` writes it into
+``build/generated/git_version.h`` at every build, and rewrites the file only
+when the version changes, so an unchanged tree rebuilds nothing. Without git,
+or outside a repository, it is ``unknown``.
+
+The error reply's data:
+
+.. list-table::
+   :header-rows: 1
+
+   * - ``message_data[0]``
+     - Meaning
+   * - ``IPC_ERR_UNKNOWN_TYPE`` (1)
+     - No handler for that type.
+   * - ``IPC_ERR_BAD_SIZE`` (2)
+     - ``message_size`` is larger than the window allows.
+
+``message_data[1]`` is the type of the refused request.
 
 ``run()``
 ---------
@@ -151,47 +201,36 @@ post it, then ``sev``.
        break;
    }
 
-``map_window()`` maps the window unless it is the one already mapped, then
-calls the window handler (see :doc:`shared_memory`). ``serve_request()``:
+``map_window()`` maps the window unless it is the one already mapped (see
+:doc:`shared_memory`). ``serve_request()``:
 
 .. code-block:: cpp
 
-   if (request_call_ && shm_base() && shm_app_size() >= max_request_size)
-       request_call_(request_handler_, shm_base(), request_ctx_);
+   if (shm_base()) {
+       volatile ipc_message &msg = *static_cast<volatile ipc_message *>(shm_base());
+       std::size_t capacity = shm_app_size() - IPC_HEADER_SIZE;
+
+       if (type == IPC_MSG_VERSION)
+           reply_version(msg, capacity);
+       else if (msg.message_size > capacity)
+           reply_error(msg, IPC_ERR_BAD_SIZE, type);
+       else if ((e = find(type)) != nullptr)
+           e->handler(msg, capacity, e->ctx);
+       else
+           reply_error(msg, IPC_ERR_UNKNOWN_TYPE, type);
+   }
 
    ipi_send_cmd(IPI_LINUX, IPI_MSG_DOORBELL);
 
 * A **window** is never answered. The module does not wait for a reply.
-* A **request** is always answered, even when there is no handler or no
-  window to read it from, so that Linux never waits for a reply that will not
-  come.
+* A **request** is always answered, so that Linux never waits for a reply
+  that will not come: by its handler, with ``IPC_MSG_ERROR`` if there is
+  none or the size does not fit, and with the message untouched if there is
+  no window to read it from (only if the window could not be sent).
 * The reply's ``dsb`` (in ``ipi_send()``) orders the handler's writes to the
   window before the doorbell.
 * The type of each message is in the message: the request path never checks
   whether the window changed.
-
-Typed handlers
-~~~~~~~~~~~~~~
-
-The loop stores a request handler of any message type in two pointers:
-
-.. code-block:: cpp
-
-   using RequestCall = void (*)(void (*handler)(), volatile void *window, void *ctx);
-
-   template <typename Msg>
-   static void call_request(void (*handler)(), volatile void *window, void *ctx)
-   {
-       reinterpret_cast<void (*)(volatile Msg &, void *)>(handler)(
-           *static_cast<volatile Msg *>(window), ctx);
-   }
-
-``on_request<Msg>()`` stores the handler converted to the generic function
-pointer type ``void (*)()``, and ``&call_request<Msg>``, which converts it
-back and calls it with the window cast to ``Msg``. C++ guarantees that
-converting a function pointer to another function pointer type and back
-yields the original pointer, so the round trip is well defined. Each message
-type gets its own ``call_request`` instantiation, a few instructions long.
 
 Properties
 ----------
@@ -209,9 +248,9 @@ One request at a time
    the interrupt handler leaves the next doorbell unacknowledged, so Linux
    waits instead of overwriting a message (see :doc:`interrupts`).
 
-One handler per event
-   One request handler and one window handler. Dispatching on a request type,
-   if needed, belongs in the application's request handler.
+One handler per type
+   The loop dispatches on ``message_type``; a handler that wants finer
+   dispatching does it on its own payload.
 
 Idle
    Between messages the core sleeps in ``wfe``, with interrupts enabled.

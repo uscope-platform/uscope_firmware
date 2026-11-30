@@ -103,7 +103,8 @@ Ordering is what remains:
 
 ``shm_base()``, ``shm_app_size()`` and ``shm_at(offset, len)`` (a
 bounds-checked pointer into the application area) give access to it; the event
-loop hands the application area to request handlers directly (see
+loop hands the request, an ``ipc_message`` at the start of the application
+area, to the handler for its type (see
 :doc:`event_loop`).
 
 Layout
@@ -256,7 +257,6 @@ Firmware side
       the start hook); remapping would reset the log.
    #. ``shm_init(addr, size)``. If it refuses the window, the previous one, if
       any, stays mapped and the refusal is printed to the log.
-   #. Otherwise the ``on_window`` handler runs.
 
    No reply is sent: Linux does not wait for one.
 
@@ -305,7 +305,6 @@ Core start (module already loaded)
                                                      IRQ: copy message, ack
                                                      map_window():
                                                        shm_init(): MPU region
-                                                     on_window handler
                                                      ... wait for messages
 
 A request
@@ -342,7 +341,7 @@ same address.
    send SHM_WINDOW(W2)  --------------------> map_window(W2):
                                                 same as W1: nothing to do
                                                 else: shm_init(W2), same
-                                                MPU region, on_window handler
+                                                MPU region
 
 No request reaches the core in between: the device files only appear once
 the module has probed.

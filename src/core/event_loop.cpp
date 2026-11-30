@@ -4,17 +4,14 @@
 
 #include <cstdio>
 
+#include "git_version.h"
 #include "gic.h"
 #include "ipi.h"
 #include "shm.h"
 
 namespace uscope {
 
-void EventLoop::on_window(WindowHandler handler, void *ctx)
-{
-    window_handler_ = handler;
-    window_ctx_ = ctx;
-}
+static_assert(sizeof(ipc_message) == IPC_HEADER_SIZE, "ipc_message header must be 8 bytes");
 
 void EventLoop::run()
 {
@@ -79,19 +76,85 @@ void EventLoop::map_window(std::uint32_t addr, std::uint32_t size)
         // Without one, this only shows as lost bytes in the next log.
         printf("shm: cannot map the window at 0x%08lx, %lu bytes\n",
                static_cast<unsigned long>(addr), static_cast<unsigned long>(size));
-        return;
+    }
+}
+
+bool EventLoop::on_message(std::uint32_t type, Handler handler, void *ctx)
+{
+    if (type == IPC_MSG_ERROR || type == IPC_MSG_VERSION || !handler)
+        return false;
+
+    for (std::size_t i = 0; i < n_handlers_; i++) {
+        if (handlers_[i].type == type) {
+            handlers_[i] = {type, handler, ctx};
+            return true;
+        }
     }
 
-    if (window_handler_)
-        window_handler_(shm_base(), shm_app_size(), window_ctx_);
+    if (n_handlers_ == max_handlers)
+        return false;
+    handlers_[n_handlers_++] = {type, handler, ctx};
+    return true;
+}
+
+const EventLoop::Entry *EventLoop::find(std::uint32_t type) const
+{
+    for (std::size_t i = 0; i < n_handlers_; i++)
+        if (handlers_[i].type == type)
+            return &handlers_[i];
+    return nullptr;
+}
+
+namespace {
+
+// Rewrite `msg` as the error reply for a message of type `type`
+void reply_error(volatile ipc_message &msg, std::uint32_t code, std::uint32_t type)
+{
+    msg.message_type = IPC_MSG_ERROR;
+    msg.message_size = 8;
+    msg.message_data[0] = code;
+    msg.message_data[1] = type;
+}
+
+} // namespace
+
+// Answer IPC_MSG_VERSION: the version text as the payload
+void EventLoop::reply_version(volatile ipc_message &msg, std::size_t capacity) const
+{
+    const char *text = version_ ? version_ : USCOPE_GIT_VERSION;
+    volatile char *out = reinterpret_cast<volatile char *>(msg.message_data);
+    std::size_t n = 0;
+
+    while (text[n] != '\0' && n < capacity) {
+        out[n] = text[n];
+        n++;
+    }
+    msg.message_type = IPC_MSG_VERSION;
+    msg.message_size = n;
+
+    std::printf("version: %s\n", text);
 }
 
 void EventLoop::serve_request()
 {
-    // No usable window yet (Linux rang before announcing one): nothing to
-    // read the request from, but still answer so Linux does not wait
-    if (request_call_ && shm_base() && shm_app_size() >= max_request_size)
-        request_call_(request_handler_, shm_base(), request_ctx_);
+    // No window yet (only if it could not be sent): nothing to read the
+    // request from, but still answer so Linux does not wait
+    if (shm_base()) {
+        volatile ipc_message &msg = *static_cast<volatile ipc_message *>(shm_base());
+        // At least 8 KiB - 8: shm_init() refuses windows below SHM_MIN_SIZE
+        std::size_t capacity = shm_app_size() - IPC_HEADER_SIZE;
+        std::uint32_t type = msg.message_type;
+        const Entry *e;
+
+        if (type == IPC_MSG_VERSION)
+            reply_version(msg, capacity);
+        else if (msg.message_size > capacity)
+            reply_error(msg, IPC_ERR_BAD_SIZE, type);
+        else if ((e = find(type)) != nullptr)
+            e->handler(msg, capacity, e->ctx);
+        else
+            reply_error(msg, IPC_ERR_UNKNOWN_TYPE, type);
+    }
 
     // The answer is the doorbell; ipi_send() orders the window writes first
     ipi_send_cmd(IPI_LINUX, IPI_MSG_DOORBELL);

@@ -53,7 +53,10 @@ core's remoteproc node in the uScope device tree node (`ucube,rproc`). See
 `src/hal/ipi.h` for the messages. Nothing needs configuring at build time.
 
 IPI messages are the management channel (the window, "a request is
-waiting"); the application's own data goes through the window.
+waiting"); the application's own data goes through the window, as
+`ipc_message`s (`src/core/ipc.h`) dispatched by type. Type 0 is a version
+request, answered with the text `main()` sets with `set_version()` or the
+git commit of the build.
 
 ### Using a compiler that is not in PATH
 
@@ -95,8 +98,7 @@ cmake --build --preset r5 --target docs     # -> build/docs/index.html
 ## Layout
 
 - `src/main.cpp`: entry point. It creates the `uscope::EventLoop`,
-  registers the application's callbacks (`on_request`, `on_window`) and runs
-  it
+  registers a handler per message type (`on_message`) and runs it
 - `src/core/`: `EventLoop` (C++), the background loop that owns the
   interrupt setup, the IPI messages and the shared memory window
 - `src/hal/`: register-level drivers (C): GIC, IPI messages, shared memory

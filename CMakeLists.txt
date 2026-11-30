@@ -188,6 +188,20 @@ else()
     message(STATUS "R5 memory: TCM only")
 endif()
 
+# The source tree's git version (git describe --always --dirty), for the
+# IPC_MSG_VERSION reply. Regenerated at every build, rewritten only when it
+# changes; also once now, so the header exists for IDEs.
+find_package(Git QUIET)
+set(R5_GIT_VERSION_HEADER ${CMAKE_BINARY_DIR}/generated/git_version.h)
+set(_git_version_cmd ${CMAKE_COMMAND} -DGIT=${GIT_EXECUTABLE}
+    -DSRC=${CMAKE_CURRENT_SOURCE_DIR} -DOUT=${R5_GIT_VERSION_HEADER}
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/git_version.cmake)
+execute_process(COMMAND ${_git_version_cmd})
+add_custom_target(git_version
+    COMMAND ${_git_version_cmd}
+    BYPRODUCTS ${R5_GIT_VERSION_HEADER}
+    VERBATIM)
+
 function(add_r5_firmware core)
     set(tgt uscope_firmware_r5_${core})
     set(script ${R5_LINKER_DIR}/r5_${core}${R5_LINKER_SUFFIX}.ld)
@@ -201,7 +215,8 @@ function(add_r5_firmware core)
         src/hal/shm.c
         src/hal/shm_log.c
     )
-    target_include_directories(${tgt} PRIVATE src/core src/hal)
+    target_include_directories(${tgt} PRIVATE src/core src/hal ${CMAKE_BINARY_DIR}/generated)
+    add_dependencies(${tgt} git_version)
     target_compile_options(${tgt} PRIVATE -Wall -Wextra)
     target_compile_definitions(${tgt} PRIVATE R5_CORE=${core})
     target_link_libraries(${tgt} PRIVATE r5_startup r5_runtime r5_printf m)
