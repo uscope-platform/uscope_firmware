@@ -3,6 +3,7 @@
 #include "event_loop.hpp"
 
 #include <cstdio>
+#include <initializer_list>
 
 #include "git_version.h"
 #include "gic.h"
@@ -118,21 +119,24 @@ void reply_error(volatile ipc_message &msg, std::uint32_t code, std::uint32_t ty
 
 } // namespace
 
-// Answer IPC_MSG_VERSION: the version text as the payload
+// Where this image runs, as the build linked it (CMake's R5_DDR option)
+constexpr const char *memory_suffix = R5_DDR ? " (DDR)" : " (TCM)";
+
+// Answer IPC_MSG_VERSION: the version text, then where the image runs
 void EventLoop::reply_version(volatile ipc_message &msg, std::size_t capacity) const
 {
     const char *text = version_ ? version_ : USCOPE_GIT_VERSION;
     volatile char *out = reinterpret_cast<volatile char *>(msg.message_data);
     std::size_t n = 0;
 
-    while (text[n] != '\0' && n < capacity) {
-        out[n] = text[n];
-        n++;
-    }
+    for (const char *part : {text, memory_suffix})
+        for (const char *c = part; *c != '\0' && n < capacity; c++)
+            out[n++] = *c;
+
     msg.message_type = IPC_MSG_VERSION;
     msg.message_size = n;
 
-    std::printf("version: %s\n", text);
+    std::printf("version: %s%s\n", text, memory_suffix);
 }
 
 void EventLoop::serve_request()

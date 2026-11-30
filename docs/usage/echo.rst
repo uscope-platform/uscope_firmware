@@ -184,13 +184,13 @@ Running it
 
    ``version`` asks a core what it runs (type 0, answered by the event loop
    of any firmware): the application's version text, or the git commit it
-   was built from:
+   was built from, and whether the image runs from TCM or DDR:
 
    .. code-block:: console
 
       $ ./shm_echo version 0
-      version: 62e66e8ad5b7-dirty
-      R5 log: version: 62e66e8ad5b7-dirty
+      version: cbe60af0c1d2 (TCM)
+      R5 log: version: cbe60af0c1d2 (TCM)
 
    ``raw TYPE SIZE`` sends any header, to see the error replies:
 

@@ -56,7 +56,7 @@ IPI messages are the management channel (the window, "a request is
 waiting"); the application's own data goes through the window, as
 `ipc_message`s (`src/core/ipc.h`) dispatched by type. Type 0 is a version
 request, answered with the text `main()` sets with `set_version()` or the
-git commit of the build.
+git commit of the build, followed by `(TCM)` or `(DDR)` for where it runs.
 
 ### Using a compiler that is not in PATH
 

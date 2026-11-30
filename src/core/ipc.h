@@ -32,7 +32,8 @@ struct ipc_message {
  * Answered by the event loop itself, with no handler: the reply's
  * message_data is the firmware's version as ASCII text, message_size bytes,
  * not NUL-terminated. The text is the one main() gave set_version(), or the
- * git commit the firmware was built from (git describe --always --dirty).
+ * git commit the firmware was built from (git describe --always --dirty),
+ * followed by " (TCM)" or " (DDR)": where the image runs.
  * The firmware also writes "version: <text>" to its log. The request's size
  * and data are ignored. No handler may be registered for it.
  */

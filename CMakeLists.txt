@@ -221,7 +221,9 @@ function(add_r5_firmware core)
     target_include_directories(${tgt} PRIVATE src src/core src/hal ${CMAKE_BINARY_DIR}/generated)
     add_dependencies(${tgt} git_version)
     target_compile_options(${tgt} PRIVATE -Wall -Wextra)
-    target_compile_definitions(${tgt} PRIVATE R5_CORE=${core})
+    # R5_CORE: which core. R5_DDR: 1 if the image is linked into the core's
+    # DDR carve-out, 0 if it runs from TCM (the version reply says which).
+    target_compile_definitions(${tgt} PRIVATE R5_CORE=${core} R5_DDR=$<BOOL:${R5_DDR}>)
     target_link_libraries(${tgt} PRIVATE r5_startup r5_runtime r5_printf m)
     set_target_properties(${tgt} PROPERTIES
         SUFFIX .elf

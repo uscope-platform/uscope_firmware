@@ -42,7 +42,8 @@ API
       Sets the text the loop answers ``IPC_MSG_VERSION`` with, instead of the
       git commit the firmware was built from. The text is not copied: pass a
       string literal, or anything that lives as long as the loop.
-      ``nullptr`` restores the git commit.
+      ``nullptr`` restores the git commit. Either way the reply ends with
+      `` (TCM)`` or `` (DDR)``.
 
    .. cpp:function:: void run()
 
@@ -79,8 +80,9 @@ Two types are reserved, and answered by the loop itself:
    The reply's payload is the firmware's version as ASCII text,
    ``message_size`` bytes, not NUL-terminated: the text ``main()`` gave
    :cpp:func:`set_version`, or else the git commit the firmware was built
-   from. The loop also writes ``version: <text>`` to the log. The request's
-   size and data are ignored. Every firmware built on
+   from, followed by where the image runs: `` (TCM)`` or `` (DDR)`` (with
+   ``R5_DDR=ON``), e.g. ``cbe60af0c1d2 (TCM)``. The loop also writes
+   ``version: <text>`` to the log. The request's size and data are ignored. Every firmware built on
    the loop answers it, so Linux can always ask what is running.
 
 ``IPC_MSG_ERROR`` (``0xFFFFFFFF``)
@@ -92,7 +94,9 @@ source tree, for example ``62e66e8ad5b7`` or ``62e66e8ad5b7-dirty`` with
 uncommitted changes. ``cmake/git_version.cmake`` writes it into
 ``build/generated/git_version.h`` at every build, and rewrites the file only
 when the version changes, so an unchanged tree rebuilds nothing. Without git,
-or outside a repository, it is ``unknown``.
+or outside a repository, it is ``unknown``. The memory suffix comes from
+CMake too: the firmware is compiled with ``R5_DDR=1`` when it is linked
+into the DDR carve-out, ``R5_DDR=0`` otherwise.
 
 The error reply's data:
 
