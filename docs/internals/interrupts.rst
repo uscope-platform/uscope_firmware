@@ -168,6 +168,10 @@ application's data goes through the shared memory window.
      - Linux to R5
      - The core's window: ``data[0]`` address, ``data[1]`` size (see
        :doc:`shared_memory`).
+   * - ``IPI_MSG_CRASH`` ``0x55490003``
+     - R5 to Linux
+     - The core stopped in ``panic()``: ``data[]`` is its crash record
+       (see :doc:`crashes`).
 
 The same definitions are in ``ucube_lkm.h`` (``struct ucube_ipi_msg``,
 ``RPU_IPI_*``).

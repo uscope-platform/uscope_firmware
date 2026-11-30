@@ -61,10 +61,45 @@ What ``panic()`` does
    once without overwriting the first record.
 #. Fills the **crash record**, writing its magic last.
 #. Writes the **report** to the log area, if there is a window.
+#. Sends Linux an ``IPI_MSG_CRASH`` message with the crash record.
 #. Stops: masks interrupts and sleeps in ``wfi`` forever.
 
-It does not tell Linux: Linux sees the core stop answering, and reads the
-crash record or the log.
+Before it stops, it sends Linux an ``IPI_MSG_CRASH`` message carrying the
+crash record (below). ``ucube_lkm`` then:
+
+* logs it in dmesg:
+
+  .. code-block:: text
+
+     ucube_lkm ...: R5_0 crashed: stack overflow
+     ucube_lkm ...:   pc 0x000010a2  lr 0x000010a7  sp 0x00020938  cpsr 0x6000003f  fsr 0x0000080d  far 0x00020938
+
+* reports it to remoteproc: ``/sys/class/remoteproc/remoteproc<n>/state``
+  reads ``crashed``;
+* fails ``read()`` (``EIO``) and ``poll()`` (``POLLERR``) on
+  ``/dev/uscope_shm_<core>``, also for a caller already waiting, until the
+  core is started again.
+
+The R5 remoteproc driver has recovery disabled, so the core stays stopped,
+its crash record readable. remoteproc does not ``stop`` a crashed core; to
+restart it, trigger a recovery, which reloads the firmware:
+
+.. code-block:: console
+
+   $ echo recover | sudo tee /sys/kernel/debug/remoteproc/remoteproc0/recovery
+
+Or let remoteproc restart a crashed core by itself:
+
+.. code-block:: console
+
+   $ echo enabled | sudo tee /sys/class/remoteproc/remoteproc0/recovery
+
+A recovery reloads the image named in
+``/sys/class/remoteproc/remoteproc<n>/firmware``, so that file must still be
+in ``/lib/firmware`` (write it back first if it was removed after loading). If
+the reload fails, the core is left ``offline`` and remoteproc will not start
+it again until Linux reboots. On success the new run gets its window and the
+device works again.
 
 The crash record
 ----------------

@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "ipi.h"
 #include "panic.h"
 #include "shm.h"
 #include "xil_exception.h"
@@ -230,6 +231,18 @@ __attribute__((noreturn)) static void report(uint32_t reason, uint32_t pc, uint3
         put(&l, "\n");
         flush(&l);
     }
+
+    /*
+     * Last, tell Linux: ucube_lkm logs it, reports it to remoteproc and fails
+     * the readers waiting on this core. ipi_send() polls, so it works with
+     * IRQs masked; if Linux is not listening it gives up, and the core stops
+     * anyway.
+     */
+    struct ipi_msg msg = {
+        .cmd = IPI_MSG_CRASH,
+        .data = { reason, pc, cpsr, lr, sp, fsr, far },
+    };
+    (void)ipi_send(IPI_LINUX, &msg);
 
     halt();
 }

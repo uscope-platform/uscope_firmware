@@ -63,6 +63,9 @@ struct ipi_msg {
  * size in bytes. ucube_lkm sends it whenever remoteproc starts the core, and
  * when it loads if the core is already running. */
 #define IPI_MSG_SHM_WINDOW  0x55490002U
+/* R5 -> Linux: the core has stopped in panic(). data[] is its crash record
+ * without the magic: reason, pc, cpsr, lr, sp, fsr, far (panic.h). */
+#define IPI_MSG_CRASH       0x55490003U
 
 /*
  * Accept messages from Linux and connect the IPI interrupt. A message Linux

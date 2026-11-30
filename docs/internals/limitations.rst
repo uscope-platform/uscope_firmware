@@ -8,10 +8,11 @@ The window needs the remoteproc hook
    module loads, the module warns and sends the window only at load: a core
    started or restarted later gets none until the module is reloaded.
 
-No doorbell on a crash
-   ``panic()`` records why the core stopped (:doc:`crashes`) but does not tell
-   Linux. Linux learns of a crash by timing out, then reads the crash record
-   or the log.
+A crashed core cannot be stopped
+   Once ``ucube_lkm`` has reported a crash, remoteproc refuses ``stop`` for
+   that core: restart it with a recovery, with its firmware file still in
+   ``/lib/firmware``. A recovery that fails leaves the core unusable until
+   Linux reboots (see :doc:`crashes`).
 
 Only the System stack is guarded
    The unmapped memory below BTCM catches the System stack overflowing. The

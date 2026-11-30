@@ -194,10 +194,13 @@ start of the window's last 8 KiB:
 When it goes wrong
 ------------------
 
-``no doorbell from the R5 within 1 s``
-   The core is not running, is running other firmware, or crashed. Check
-   ``/sys/class/remoteproc/remoteproc<n>/state``, and the crash record (see
+``read: Input/output error``
+   The core crashed: dmesg has its crash record (see
    :doc:`../internals/crashes`).
+
+``no doorbell from the R5 within 1 s``
+   The core is not running, or is running other firmware. Check
+   ``/sys/class/remoteproc/remoteproc<n>/state``.
 
 ``refused: error 1 for type 1``
    The firmware has no handler for ``ECHO_MSG``: it is running the skeleton
