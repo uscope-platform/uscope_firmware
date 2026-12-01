@@ -18,6 +18,7 @@
 #define GICD_ISENABLER(n)   REG32(GICD_BASE + 0x100 + 4 * (n))
 #define GICD_ICENABLER(n)   REG32(GICD_BASE + 0x180 + 4 * (n))
 #define GICD_ICPENDR(n)     REG32(GICD_BASE + 0x280 + 4 * (n))
+#define GICD_ISACTIVER(n)   REG32(GICD_BASE + 0x300 + 4 * (n))
 #define GICD_IPRIORITYR(id) REG8(GICD_BASE + 0x400 + (id))
 #define GICD_ITARGETSR(id)  REG8(GICD_BASE + 0x800 + (id))
 #define GICD_ICFGR(n)       REG32(GICD_BASE + 0xC00 + 4 * (n))
@@ -55,6 +56,35 @@ static void gic_dispatch(void *unused)
     }
 }
 
+/*
+ * End the interrupts a previous run of this core left active. A panic inside
+ * an interrupt handler never reaches GICC_EOIR, and restarting the core does
+ * not reset the GIC: the interrupt stays active, and this CPU interface's
+ * running priority stays at its priority, so the GIC signals nothing at that
+ * priority or below, ever again. End them highest priority first: the
+ * reverse of the order nested handlers acknowledged them in.
+ */
+static void gic_end_stale(void)
+{
+    for (unsigned int n = 0; n < n_irqs; n++) {
+        unsigned int stale = 0;
+        uint8_t stale_prio = 0xFFU;
+
+        for (unsigned int id = 32U; id < n_irqs; id++) {
+            if (!(GICD_ISACTIVER(id / 32U) & (1U << (id % 32U))) ||
+                !(GICD_ITARGETSR(id) & (1U << R5_CORE)))
+                continue;
+            if (stale == 0 || GICD_IPRIORITYR(id) < stale_prio) {
+                stale = id;
+                stale_prio = GICD_IPRIORITYR(id);
+            }
+        }
+        if (stale == 0)
+            return;
+        GICC_EOIR = stale;
+    }
+}
+
 void gic_init(void)
 {
     n_irqs = ((GICD_TYPER & 0x1FU) + 1U) * 32U;
@@ -69,6 +99,7 @@ void gic_init(void)
 
     GICC_PMR = 0xF0U;           /* let priorities 0x00..0xE8 through */
     GICC_CTLR = 1U;
+    gic_end_stale();
 
     Xil_ExceptionRegisterHandler(XIL_EXCEPTION_ID_IRQ_INT, gic_dispatch, NULL);
 }

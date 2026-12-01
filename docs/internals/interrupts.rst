@@ -29,6 +29,12 @@ to itself; the only global write is enabling the distributor.
 #. ``GICC_PMR = 0xF0``: this core's priority mask lets through every
    priority numerically below ``0xF0``.
 #. ``GICC_CTLR = 1``: this core's CPU interface signals interrupts.
+#. Ends the interrupts a previous run left active: every SPI routed to this
+   core with its ``GICD_ISACTIVER`` bit set gets a ``GICC_EOIR`` write,
+   highest priority first. A panic inside an interrupt handler never ends
+   its interrupt, and restarting the core does not reset the GIC: the
+   CPU interface would keep running at that interrupt's priority and signal
+   nothing at or below it again.
 #. Registers ``gic_dispatch()`` as the IRQ handler in the BSP's exception
    table (``Xil_ExceptionRegisterHandler(XIL_EXCEPTION_ID_IRQ_INT, ...)``).
 
