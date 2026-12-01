@@ -1,9 +1,9 @@
 /*
  * wdt.h - the LPD system watchdog (SWDT, 0xFF150000)
  *
- * The LPD SWDT sits in the RPU's own power domain; Linux's cadence_wdt
- * driver is expected to use the FPD one, if any. Only one core may use it:
- * R5_0's event loop does (EventLoop::set_watchdog()).
+ * The LPD SWDT sits in the RPU's own power domain. Only one core may use it:
+ * R5_0's event loop does (EventLoop::set_watchdog()). Linux's cdns-wdt may
+ * bind to it too, but nothing on Linux may open its watchdog device.
  *
  * It counts down from the timeout and must be kicked (wdt_kick()) before it
  * reaches zero. What happens at zero is chosen at start:

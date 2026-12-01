@@ -2,18 +2,24 @@ Watchdog
 ========
 
 R5_0 runs the **LPD system watchdog** (Cadence SWDT, ``0xFF150000``, GIC
-ID 84), in the RPU's power domain. Linux must not use it: disable its node
-in the device tree, or ``cadence_wdt`` binds to it, takes its interrupt and
-reprograms it if anything opens its ``/dev/watchdog``:
-
-.. code-block:: text
-
-   &lpd_watchdog {
-       status = "disabled";
-   };
-
-Linux can have the FPD one (``0xFD4D0000``). The register map is
+ID 84), in the RPU's power domain. The register map is
 ``src/regs/wdt.hpp`` (both blocks), the driver ``src/hal/wdt.cpp``.
+
+Linux's ``cdns-wdt`` driver may bind to it as well, and then:
+
+* also gets its interrupt, and logs
+  ``cdns-wdt ff150000.watchdog: Watchdog timed out`` on every expiry;
+* keeps its clock on;
+* reprograms it if anything opens its device, ``/dev/watchdog1`` on the
+  KV260. ``/dev/watchdog`` and ``/dev/watchdog0`` are the FPD watchdog
+  (``0xFD4D0000``), Linux's own; ``ls -l /sys/class/watchdog/*/device``
+  shows which is which.
+
+So that nothing opens it, ``meta-uscope-k26`` installs a udev rule,
+``83-rpu-watchdog.rules``, that removes the LPD watchdog's device node,
+matched by its device (``ff150000.watchdog``), not its number. The driver
+stays bound. This stops applications, not root: root can still recreate the
+node or write the registers directly.
 
 Use
 ---
