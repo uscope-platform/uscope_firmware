@@ -73,7 +73,19 @@ The IRQ path
 
 ``gic_dispatch()`` serves every pending interrupt before returning.
 Handlers run in IRQ mode, on the IRQ stack (1 KiB, 8 KiB on R5_0), with IRQs
-masked: they are never nested.
+masked: they are never nested, except for what a handler runs through
+``irq_run_nested(fn, ctx)`` (``src/hal/irq_nested.S``):
+
+#. saves ``SPSR_irq`` and its return address on the IRQ stack;
+#. switches to System mode, aligns ``sp`` to 8 bytes and saves the
+   interrupted code's ``sp`` and ``lr`` (System mode's own);
+#. unmasks IRQs and calls ``fn(ctx)``;
+#. masks IRQs, restores all of it and returns to the handler in IRQ mode.
+
+While ``fn`` runs, the handler's interrupt is still active in the GIC, so
+only interrupts of a strictly higher priority are signalled. A nested IRQ
+overwrites ``LR_irq`` and ``SPSR_irq``; ``fn``, in System mode, does not use
+them, and ``SPSR_irq`` was saved. The scheduler runs its tasks this way.
 
 IPI messages
 ------------

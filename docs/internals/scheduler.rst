@@ -64,13 +64,16 @@ counts as an **overrun**.
 Where tasks run
 ~~~~~~~~~~~~~~~
 
-In the tick interrupt: IRQ mode, IRQs masked, so a task is never
-interrupted, and tasks run before any IPI message is served.
+In the tick interrupt, but in System mode with IRQs unmasked
+(``irq_run_nested()``, ``src/hal/irq_nested.S``): an interrupt of a higher
+priority than the tick's preempts a task; the tick itself and anything at
+its priority or below wait. Tasks run before any IPI message is served.
 
 * Everything due in one tick must finish within the tick, or the next tick
   is late (an overrun).
-* Tasks run on the IRQ stack: 8 KiB on R5_0 (1 KiB on R5_1). Only the
-  System stack is guarded (see :doc:`crashes`).
+* Tasks run on the System stack, below the frame of the background they
+  interrupted, so a task's stack overflow is caught (see :doc:`crashes`).
+* A task's time includes any interrupt that preempted it.
 * No ``printf`` in tasks: the log has a single writer, the background.
 * Floating point is fine: the IRQ entry saves the FPU registers.
 

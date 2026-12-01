@@ -43,7 +43,14 @@ bool Scheduler::start(std::uint8_t priority)
     return true;
 }
 
+// The tick interrupt: run the tick with IRQs unmasked, so interrupts of a
+// higher priority than the tick's preempt the tasks
 TCM_CODE void Scheduler::on_tick(void *self)
+{
+    irq_run_nested(run_tick, self);
+}
+
+TCM_CODE void Scheduler::run_tick(void *self)
 {
     static_cast<Scheduler *>(self)->tick();
 }

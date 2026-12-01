@@ -21,13 +21,14 @@
 //         loop.run();                             // background: IPI messages
 //     }
 //
-// Tasks run in the tick interrupt: IRQ mode, IRQs masked, on the IRQ stack.
-// Everything due in one tick must finish within the tick, or the next one is
+// Tasks run in the tick interrupt, but in System mode with IRQs unmasked
+// (irq_run_nested()), on the System stack: interrupts of a higher priority
+// than the tick's preempt them. Everything due in one tick must finish within the tick, or the next one is
 // late: the scheduler counts that as an overrun. It times every task, and
 // every tick as a whole, with TTC3's free-running counter (10 ns per count).
 //
 // Tasks must not call printf (the log has a single writer, the background)
-// and should keep their stack use well within the IRQ stack.
+// and share the System stack with the background they interrupted.
 //
 // Tasks are registered before start(); there is no heap, the table is fixed.
 
@@ -93,6 +94,7 @@ private:
     };
 
     static void on_tick(void *self);
+    static void run_tick(void *self);
     void tick();
 
     Entry tasks_[max_tasks] = {};

@@ -58,6 +58,13 @@ static inline void irq_disable(void)
     __asm__ volatile("cpsid i" ::: "memory");
 }
 
+/*
+ * From an IRQ handler only: run fn(ctx) with IRQs unmasked, in System mode on
+ * the System stack (irq_nested.S), so interrupts of a higher priority than
+ * the one being handled can preempt it. Returns with IRQs masked again.
+ */
+void irq_run_nested(void (*fn)(void *ctx), void *ctx);
+
 #ifdef __cplusplus
 }
 #endif

@@ -213,6 +213,7 @@ function(add_r5_firmware core)
         src/core/scheduler.cpp
         # Per-core: the IPI channel and GIC routing depend on R5_CORE
         src/hal/gic.c
+        src/hal/irq_nested.S
         src/hal/ipi.cpp
         src/hal/shm.c
         src/hal/shm_log.c
