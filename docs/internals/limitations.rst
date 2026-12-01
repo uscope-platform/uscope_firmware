@@ -13,16 +13,22 @@ A crashed core cannot be stopped
    that core: restart it with a recovery instead (see :doc:`crashes`).
 
 Only the System stack is guarded
-   The unmapped memory below BTCM catches the System stack overflowing. The
-   IRQ, Supervisor, Abort, FIQ and Undefined stacks sit above it, unguarded:
-   an IRQ handler or scheduler task overflowing its stack runs into the top
-   of the System stack unnoticed.
+   The unmapped memory below BTCM catches the System stack overflowing,
+   scheduler tasks included. The IRQ, Supervisor, Abort, FIQ and Undefined
+   stacks sit above it, unguarded: an IRQ handler overflowing its stack runs
+   into the top of the System stack unnoticed.
 
 Periodic tasks share one tick
    The scheduler runs every task due in a tick from the same interrupt, one
    after the other, without preemption: a task longer than a tick delays the
    next one (counted as an overrun) rather than being preempted by it (see
    :doc:`scheduler`).
+
+The watchdog cannot report every hang
+   With ``WDT_ACTION_IRQ``, code stuck with IRQs masked, or in an interrupt
+   handler of the watchdog's priority (``0x40``) or higher, never lets the
+   watchdog's interrupt in: the core hangs without a crash record.
+   ``WDT_ACTION_RESET`` catches it, without a record (see :doc:`watchdog`).
 
 Parsing floating point stops the core
    ``strtod``, ``atof`` and ``scanf("%f")`` need the allocator and end in

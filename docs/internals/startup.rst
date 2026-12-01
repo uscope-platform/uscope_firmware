@@ -270,4 +270,5 @@ the BSP's defaults before ``main()``:
 caller-saved registers ``d0``–``d7``, ``FPSCR`` and ``FPEXC``, so interrupt
 handlers may use floating point. It then calls ``IRQInterrupt()``, restores
 everything and returns with ``subs pc, lr, #4``. Handlers are not nested: IRQs
-stay masked while one runs.
+stay masked while one runs, except in code a handler runs through
+``irq_run_nested()``, such as the scheduler's tasks (see :doc:`interrupts`).

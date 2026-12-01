@@ -129,4 +129,4 @@ From the bottom up:
 
 Each core is built from the same common code plus its own application file.
 The ``R5_CORE`` macro (0 or 1) selects the core's IPI channel and GIC
-routing; R5_0 also gets a larger IRQ stack.
+routing; R5_0 also gets a larger System stack, for its scheduler tasks.

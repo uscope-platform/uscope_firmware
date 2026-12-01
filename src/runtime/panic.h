@@ -4,7 +4,8 @@
  * Every fatal error ends in panic(): CPU exceptions (undefined instruction,
  * prefetch and data aborts, and the never expected SVC and FIQ), a System
  * stack overflow (a data abort in the unmapped memory just below it),
- * abort(), exit(), a failed assert() and a pure virtual call. panic():
+ * abort(), exit(), a failed assert(), a pure virtual call and an expired
+ * watchdog (WDT_ACTION_IRQ). panic():
  *
  *   1. masks IRQ and FIQ;
  *   2. fills the crash record, a fixed 32-byte block in the core's TCM that

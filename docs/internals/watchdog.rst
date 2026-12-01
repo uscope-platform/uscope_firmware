@@ -2,8 +2,17 @@ Watchdog
 ========
 
 R5_0 runs the **LPD system watchdog** (Cadence SWDT, ``0xFF150000``, GIC
-ID 84), which sits in the RPU's power domain. Linux's ``cadence_wdt`` is
-expected to use the FPD one (``0xFD4D0000``), if any. The register map is
+ID 84), in the RPU's power domain. Linux must not use it: disable its node
+in the device tree, or ``cadence_wdt`` binds to it, takes its interrupt and
+reprograms it if anything opens its ``/dev/watchdog``:
+
+.. code-block:: text
+
+   &lpd_watchdog {
+       status = "disabled";
+   };
+
+Linux can have the FPD one (``0xFD4D0000``). The register map is
 ``src/regs/wdt.hpp`` (both blocks), the driver ``src/hal/wdt.cpp``.
 
 Use
@@ -30,8 +39,8 @@ scheduler's 1 ms tick. R5_0 uses 100 ms (``watchdog_ms`` in
 It expires when the loop stops going round:
 
 * a message handler that hangs or runs longer than the timeout;
-* interrupt handlers (scheduler tasks) that keep the core busy for longer
-  than the timeout, starving the loop.
+* a scheduler task that hangs, or tasks and interrupt handlers that keep
+  the core busy for longer than the timeout, starving the loop.
 
 On expiry
 ---------
@@ -63,6 +72,37 @@ The counter keeps running while the core is halted: by a debugger, by
 remoteproc stopping it, or after a panic. With ``WDT_ACTION_RESET`` that ends
 in the PMU's reset once the timeout runs out. ``WDT_ACTION_IRQ`` only raises
 an interrupt nobody takes.
+
+Testing
+-------
+
+R5_0's test application answers a ``HANG`` request (type ``0x103``,
+``src/app/r5_0.cpp``), which ``shm_echo`` in ``uscope_module`` sends:
+
+.. code-block:: console
+
+   $ ./shm_echo hang loop        # the request's handler spins: the event loop hangs
+   $ ./shm_echo hang task 0      # the 1 ms task spins from its next run
+
+Either way the watchdog expires 100 ms later and the core panics.
+``shm_echo`` prints the report from the log: after its 1 s wait for a reply
+that never comes (``loop``), or 0.5 s after the reply (``task``):
+
+.. code-block:: text
+
+   R5 log:
+   R5 log: *** R5_0 PANIC: watchdog expired
+   R5 log:     pc 0x...  lr 0x...  sp 0x...  cpsr 0x...1f
+
+and ``ucube_lkm`` logs ``R5_0 crashed: watchdog expired`` in dmesg. ``cpsr``
+ends in ``1f`` (System mode) in both cases. ``pc`` tells them apart: inside
+``hang()`` for ``loop``, inside ``busy_task()`` for ``task``:
+
+.. code-block:: console
+
+   $ arm-none-eabi-addr2line -f -C -e build/uscope_firmware_r5_0.elf 0x<pc>
+
+Recover the core as after any crash (see :doc:`crashes`).
 
 The hardware
 ------------
@@ -122,6 +162,6 @@ counts:
 ``wdt_timeout_us()`` returns the timeout actually set (100 ms becomes
 100.27 ms). The interrupt is a 32-cycle pulse: ``wdt_start()`` makes GIC
 ID 84 edge-triggered (``gic_set_edge()``), so the pulse is latched. Pulses
-are 16 cycles for the reset (as ``cadence_wdt``) and 32 for the interrupt.
+are 16 cycles for the reset and 32 for the interrupt.
 ``wdt_start()`` disables the watchdog before reprogramming it, so a new
 firmware takes over one left running.

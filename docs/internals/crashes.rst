@@ -2,8 +2,8 @@ Crashes
 =======
 
 When the firmware cannot go on, whether from a CPU fault, a stack overflow,
-``abort()``, ``exit()``, a failed ``assert()`` or a pure virtual call, it
-ends in one place, ``panic()`` (``src/runtime/panic.c``). The core stops,
+``abort()``, ``exit()``, a failed ``assert()``, a pure virtual call or an
+expired watchdog, it ends in one place, ``panic()`` (``src/runtime/panic.c``). The core stops,
 and leaves two traces Linux can read: a **crash record** in its TCM and a
 **report** in the log area of its shared memory window.
 
