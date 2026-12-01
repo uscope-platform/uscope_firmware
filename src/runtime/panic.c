@@ -31,6 +31,13 @@ extern uint8_t _stack_end[];
  * irq_run_nested(), irq_nest_top (irq_nested.S; 0 when nothing is nested).
  */
 extern uint8_t __irq_stack[];
+
+/*
+ * Linker script: the top of the Abort stack. DataAbortHandler (asm_vectors.S)
+ * starts with stmdb sp!, {r0-r3, r12, lr} and returns to that lr - 8: the
+ * word just below the top. Aborts do not nest.
+ */
+extern uint8_t __abort_stack[];
 extern uintptr_t irq_nest_top;
 #define STACK_OVERFLOW_ZONE 0x10000U
 
@@ -44,6 +51,9 @@ __attribute__((section(".crash_record"), used))
 static volatile struct crash_record crash;
 
 static volatile int panicking;
+
+/* panic_set_data_abort_fixup(): data aborts the application expects */
+static data_abort_fixup_t data_abort_fixup;
 
 static const char *const reason_text[] = {
     [PANIC_NONE] = "no reason",
@@ -336,9 +346,28 @@ static void on_data_abort(void *unused)
     uintptr_t bottom = (uintptr_t)_stack_end;
 
     (void)unused;
+
+    /* An abort the application expects and handles: resume where it says,
+     * instead of panicking (panic_set_data_abort_fixup()) */
+    uintptr_t resume = data_abort_fixup ? data_abort_fixup(DataAbortAddr, dfar) : 0U;
+
+    if (resume != 0U) {
+        /* DataAbortHandler returns to its saved lr - 8, at the top of the
+         * Abort stack */
+        volatile uint32_t *saved_lr = (volatile uint32_t *)((uintptr_t)__abort_stack - 4U);
+
+        *saved_lr = resume + 8U;
+        return;
+    }
+
     fault(dfar < bottom && dfar >= bottom - STACK_OVERFLOW_ZONE ? PANIC_STACK_OVERFLOW
                                                                : PANIC_DATA_ABORT,
           DataAbortAddr, dfsr, dfar);
+}
+
+void panic_set_data_abort_fixup(data_abort_fixup_t fixup)
+{
+    data_abort_fixup = fixup;
 }
 
 static void on_unexpected(void *unused)

@@ -50,6 +50,9 @@ enum panic_reason {
  */
 #define CRASH_RECORD_MAGIC  0x48535243U     /* "CRSH" */
 
+/* R5_1's crash record, as R5_0 and Linux see it */
+#define CRASH_RECORD_R5_1_ADDR  0xFFEBFFE0U
+
 struct crash_record {
     uint32_t magic;     /* CRASH_RECORD_MAGIC once the record is complete */
     uint32_t reason;    /* enum panic_reason */
@@ -80,6 +83,19 @@ __attribute__((noreturn)) void panic_from(enum panic_reason reason, uintptr_t ca
  * code run through irq_run_nested(), just below irq_nest_top.
  */
 __attribute__((noreturn)) void panic_interrupted(enum panic_reason reason, const char *detail);
+
+/*
+ * Data aborts that are not crashes, e.g. reading memory another processor can
+ * power off. For every data abort, fixup(pc, far) is asked first: `pc` is the
+ * faulting instruction, `far` the address it accessed. It returns where to
+ * resume instead (the faulting instruction is not retried), or 0 for a crash
+ * as usual. It runs in the data abort handler: it must only compare, not
+ * access anything that could abort again. One fixup at a time; NULL removes
+ * it.
+ */
+typedef uintptr_t (*data_abort_fixup_t)(uintptr_t pc, uintptr_t far);
+
+void panic_set_data_abort_fixup(data_abort_fixup_t fixup);
 
 /* exit()/_exit(): PANIC_EXIT, with the exit status in the report */
 __attribute__((noreturn)) void panic_exit(int status, uintptr_t caller);
