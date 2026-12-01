@@ -50,9 +50,10 @@ API
       panics (``abort()`` reason) if the watchdog cannot be started. Off by
       default.
 
-   .. cpp:member:: static constexpr std::uint8_t watchdog_priority = 0x80
+   .. cpp:member:: static constexpr std::uint8_t watchdog_priority = 0x40
 
-      GIC priority of the watchdog interrupt: above the scheduler tick's.
+      GIC priority of the watchdog interrupt: strictly above the scheduler
+      tick's (``0x80``), so it preempts a task.
 
    .. cpp:function:: void run()
 
@@ -125,7 +126,7 @@ Properties
 ----------
 
 Where handlers run
-   In ``run()``, in System mode, on the 8 KiB system stack, with IRQs
+   In ``run()``, in System mode, on the system stack, with IRQs
    enabled. Not in interrupt context: they can take as long as they need,
    and messages that arrive meanwhile are queued by the interrupt handler.
 

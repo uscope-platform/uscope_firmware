@@ -10,8 +10,9 @@
  *
  *   WDT_ACTION_IRQ    the interrupt (GIC 84, edge) calls the handler given
  *                     to wdt_start(). The counter stays at zero until the
- *                     next kick. Nothing happens if IRQs stay masked, e.g. a
- *                     task stuck in an interrupt handler.
+ *                     next kick. Nothing happens while IRQs stay masked or
+ *                     an interrupt of the same or a higher priority is
+ *                     being handled.
  *   WDT_ACTION_RESET  the reset output goes to the PMU's error manager, which
  *                     does what the PMU firmware is configured to do for an
  *                     LPD SWDT error (often a system reset). Catches any

@@ -136,8 +136,8 @@ int main()
     loop.on_message(MSG_SCHED_LOAD, sched_load);
 
     // On expiry: panic, with a crash record (WDT_ACTION_IRQ, the default),
-    // or WDT_ACTION_RESET for the PMU's reset, which also catches a task
-    // stuck in the tick interrupt
+    // or WDT_ACTION_RESET for the PMU's reset, which also catches code stuck
+    // with IRQs masked
     loop.set_watchdog(watchdog_ms, WDT_ACTION_IRQ);
 
     sched.start();

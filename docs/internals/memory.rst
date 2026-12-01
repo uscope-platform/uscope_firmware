@@ -141,13 +141,14 @@ The sizes are linker symbols with defaults:
    _STACK_SIZE            = DEFINED(_STACK_SIZE)            ? _STACK_SIZE            : 0x2000;
    _ABORT_STACK_SIZE      = ... 1024;
    _SUPERVISOR_STACK_SIZE = ... 2048;
-   _IRQ_STACK_SIZE        = ... 1024;    (0x2000 on R5_0, see below)
+   _IRQ_STACK_SIZE        = ... 1024;
    _FIQ_STACK_SIZE        = ... 1024;
    _UNDEF_STACK_SIZE      = ... 1024;
 
 so any of them can be overridden at link time, e.g.
-``-Wl,--defsym=_STACK_SIZE=0x4000``. R5_0's image sets
-``_IRQ_STACK_SIZE=0x2000`` for the scheduler's tasks (see :doc:`scheduler`).
+``-Wl,--defsym=_STACK_SIZE=0x4000``. R5_0's image sets ``_STACK_SIZE=0x4000``,
+as the scheduler's tasks run on the System stack, and ``_IRQ_STACK_SIZE=0x800``
+for a tick interrupt with another nested on it (see :doc:`scheduler`).
 
 There is no heap: the firmware does not allocate memory at run time (see
 :doc:`runtime`).

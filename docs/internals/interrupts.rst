@@ -72,7 +72,7 @@ The IRQ path
      <- restores, subs pc, lr, #4
 
 ``gic_dispatch()`` serves every pending interrupt before returning.
-Handlers run in IRQ mode, on the IRQ stack (1 KiB, 8 KiB on R5_0), with IRQs
+Handlers run in IRQ mode, on the IRQ stack (1 KiB, 2 KiB on R5_0), with IRQs
 masked: they are never nested, except for what a handler runs through
 ``irq_run_nested(fn, ctx)`` (``src/hal/irq_nested.S``):
 

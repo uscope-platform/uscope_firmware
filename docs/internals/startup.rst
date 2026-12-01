@@ -130,7 +130,7 @@ reset, loads ``_boot``.
       * - IRQ
         - ``0x12``
         - ``__irq_stack``
-        - 1 KiB (8 KiB on R5_0)
+        - 1 KiB (2 KiB on R5_0)
       * - Supervisor
         - ``0x13``
         - ``__supervisor_stack``
@@ -150,11 +150,11 @@ reset, loads ``_boot``.
       * - System
         - ``0x1F``
         - ``__stack``
-        - 8 KiB
+        - 8 KiB (16 KiB on R5_0)
 
    In FIQ mode the banked ``r8``–``r12`` are cleared too. The core stays in
    **System mode**: ``main()`` and everything it calls run privileged, on the
-   8 KiB system stack.
+   system stack.
 #. **FPU.** ``CPACR`` grants full access to coprocessors 10 and 11 (the
    VFP), ``FPEXC.EN`` enables the FPU, and ``d0``–``d15`` are cleared.
 #. **MPU and caches off.** ``SCTLR.M`` (MPU), ``SCTLR.C`` (data cache) and

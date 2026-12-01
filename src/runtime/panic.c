@@ -24,11 +24,14 @@
 extern uint8_t _stack_end[];
 
 /*
- * Linker script: the top of the IRQ stack. IRQHandler (asm_vectors.S) starts
+ * Where the innermost IRQ's frame starts. IRQHandler (asm_vectors.S) starts
  * with stmdb sp!, {r0-r3, r12, lr}: the interrupted lr + 4 is the word just
- * below it.
+ * below the IRQ mode sp it was taken with. That is the top of the IRQ stack
+ * (linker script), or, for an IRQ that preempted code run through
+ * irq_run_nested(), irq_nest_top (irq_nested.S; 0 when nothing is nested).
  */
 extern uint8_t __irq_stack[];
+extern uintptr_t irq_nest_top;
 #define STACK_OVERFLOW_ZONE 0x10000U
 
 /* Faulting instruction addresses, stored by the BSP's exception entries */
@@ -288,8 +291,9 @@ __attribute__((noreturn)) void panic_from(enum panic_reason reason, uintptr_t ca
 __attribute__((noreturn)) void panic_interrupted(enum panic_reason reason, const char *detail)
 {
     uint32_t spsr = read_spsr();
+    uintptr_t frame_top = irq_nest_top ? irq_nest_top : (uintptr_t)__irq_stack;
     /* The IRQ's return address: the saved lr, minus 4 */
-    uint32_t pc = *(volatile uint32_t *)((uintptr_t)__irq_stack - 4U) - 4U;
+    uint32_t pc = *(volatile uint32_t *)(frame_top - 4U) - 4U;
     uint32_t sp, lr;
 
     __asm__ volatile("cpsid if" ::: "memory");

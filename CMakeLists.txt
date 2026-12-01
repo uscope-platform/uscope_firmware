@@ -240,9 +240,11 @@ function(add_r5_firmware core)
         $<$<BOOL:${R5_NEWLIB_NANO}>:--specs=nano.specs>
         --specs=nosys.specs
         -Wl,--gc-sections
-        # R5_0's tasks run in the tick interrupt, on the IRQ stack: 8 KiB
-        # instead of the default 1 KiB
-        $<$<EQUAL:${core},0>:-Wl,--defsym=_IRQ_STACK_SIZE=0x2000>
+        # R5_0's tasks run on the System stack, with the background: 16 KiB
+        # instead of the default 8. The IRQ stack holds two nested interrupt
+        # frames (the tick and one preempting a task): 2 KiB instead of 1.
+        $<$<EQUAL:${core},0>:-Wl,--defsym=_STACK_SIZE=0x4000>
+        $<$<EQUAL:${core},0>:-Wl,--defsym=_IRQ_STACK_SIZE=0x800>
         -Wl,-Map=$<TARGET_FILE_DIR:${tgt}>/${tgt}.map
         ${R5_NO_ALLOC_LINK_OPTIONS}
     )

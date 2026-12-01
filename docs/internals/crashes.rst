@@ -188,7 +188,10 @@ and the failing code's registers belong to another one:
 ``panic_interrupted()``, called from an IRQ handler (the watchdog's), records
 the interrupted context the same way: ``cpsr`` from the IRQ mode's ``SPSR``,
 ``sp`` and ``lr`` banked, and ``pc`` from the ``lr`` that ``IRQHandler``
-pushed at the top of the IRQ stack, minus 4.
+pushed, minus 4. That frame is at the top of the IRQ stack, or, when the
+interrupt preempted code run through ``irq_run_nested()`` (a scheduler task),
+just below ``irq_nest_top``, the IRQ stack pointer ``irq_run_nested()`` left
+for it.
 
 The SVC and FIQ handlers record no ``pc``: the BSP's entries for them do not
 save it.

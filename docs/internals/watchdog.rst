@@ -48,9 +48,11 @@ Chosen with ``set_watchdog()``'s ``action``:
      - The watchdog's interrupt calls ``panic_interrupted(PANIC_WATCHDOG)``:
        crash record, log report and ``IPI_MSG_CRASH`` as for any crash
        (:doc:`crashes`), reason 10, with the ``pc`` where the loop was
-       interrupted. remoteproc can recover the core. Needs IRQs unmasked:
-       a task stuck in the tick interrupt never lets it in, and the core
-       hangs without a report.
+       interrupted: in the background, or in the scheduler task it
+       preempted (its priority, ``0x40``, is above the tick's).
+       remoteproc can recover the core. Needs IRQs unmasked: code stuck
+       with IRQs masked, or in an interrupt handler of the same or a higher
+       priority, never lets it in, and the core hangs without a report.
    * - ``WDT_ACTION_RESET``
      - The watchdog asserts its reset output to the PMU's error manager,
        which does what the PMU firmware is configured to do for an LPD SWDT

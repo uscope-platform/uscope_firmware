@@ -75,7 +75,8 @@ __attribute__((noreturn)) void panic_from(enum panic_reason reason, uintptr_t ca
  * The same, from an IRQ handler: records the interrupted context (pc, cpsr,
  * sp, lr), i.e. where the code that should have prevented the interrupt was,
  * instead of the handler. IRQ handlers only: it reads the return address the
- * IRQ entry saved at the top of the IRQ stack, and IRQs do not nest.
+ * IRQ entry saved, at the top of the IRQ stack or, for an IRQ that preempted
+ * code run through irq_run_nested(), just below irq_nest_top.
  */
 __attribute__((noreturn)) void panic_interrupted(enum panic_reason reason, const char *detail);
 

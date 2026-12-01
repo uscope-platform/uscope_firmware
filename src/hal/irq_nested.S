@@ -18,6 +18,11 @@
  * and restored around fn. Everything else the interrupted code had live is
  * already saved: r0-r3, r12 and d0-d7 by IRQHandler, r4-r11 and d8-d15 by
  * fn (AAPCS callee-saved).
+ *
+ * irq_nest_top: while fn runs, the IRQ mode sp a nested IRQ starts from, so
+ * the nested IRQHandler's frame (r0-r3, r12, lr) sits right below it; 0 when
+ * nothing is nested, and the frame is at the top of the IRQ stack.
+ * panic_interrupted() reads the interrupted pc from that frame.
  */
 
 	.syntax unified
@@ -30,7 +35,11 @@
 irq_run_nested:
 	/* IRQ mode, IRQs masked. r0 = fn, r1 = ctx */
 	mrs	r2, spsr
-	push	{r2, lr}		/* IRQ stack: SPSR_irq, return address */
+	ldr	r3, =irq_nest_top
+	ldr	r12, [r3]
+	push	{r2, r3, r12, lr}	/* IRQ stack: SPSR_irq, &irq_nest_top, its
+					   value (an outer nesting's), return address */
+	str	sp, [r3]		/* a nested IRQ's frame goes right below */
 
 	cps	#0x1f			/* System mode; IRQs still masked */
 	mov	r2, sp
@@ -47,8 +56,19 @@ irq_run_nested:
 	mov	sp, r2
 
 	cps	#0x12			/* IRQ mode */
-	pop	{r2, lr}
+	pop	{r2, r3, r12, lr}
+	str	r12, [r3]		/* irq_nest_top back to the outer value */
 	msr	spsr_cxsf, r2
 	bx	lr
 
 	.size irq_run_nested, . - irq_run_nested
+
+	.ltorg
+
+	.bss
+	.global irq_nest_top
+	.type irq_nest_top, %object
+	.balign 4
+irq_nest_top:
+	.space 4
+	.size irq_nest_top, 4

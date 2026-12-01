@@ -95,9 +95,9 @@ public:
         wdt_priority_ = priority;
     }
 
-    // Above the scheduler tick's GIC_PRIO_DEFAULT: served first when both are
-    // pending (but IRQ handlers do not nest, so it cannot interrupt a task)
-    static constexpr std::uint8_t watchdog_priority = 0x80;
+    // Strictly above the scheduler tick's (Scheduler::tick_priority, 0x80),
+    // so it preempts a task running in the tick (irq_run_nested())
+    static constexpr std::uint8_t watchdog_priority = 0x40;
 
     // Set up the hardware and serve events forever
     [[noreturn]] void run();
