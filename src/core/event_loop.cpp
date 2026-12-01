@@ -8,7 +8,9 @@
 #include "git_version.h"
 #include "gic.h"
 #include "ipi.h"
+#include "panic.h"
 #include "shm.h"
+#include "wdt.h"
 
 namespace uscope {
 
@@ -33,7 +35,29 @@ void EventLoop::init()
     // already waiting when the IPI interrupt is enabled
     gic_init();
     ipi_init();
+
+    if (wdt_enabled_)
+        start_watchdog();
     irq_enable();
+}
+
+namespace {
+
+// WDT_ACTION_IRQ: the loop stopped going round
+void watchdog_expired(void *)
+{
+    panic_interrupted(PANIC_WATCHDOG, nullptr);
+}
+
+} // namespace
+
+void EventLoop::start_watchdog()
+{
+    if (wdt_start(wdt_timeout_ms_, wdt_action_, watchdog_expired, nullptr, wdt_priority_) != 0)
+        panic(PANIC_ABORT, "watchdog: cannot start it");
+    std::printf("watchdog: %lu us, on expiry %s\n",
+                static_cast<unsigned long>(wdt_timeout_us()),
+                wdt_action_ == WDT_ACTION_IRQ ? "panic" : "PMU reset");
 }
 
 // Sleep until a message arrives, without ever masking interrupts. The IPI
@@ -42,11 +66,17 @@ void EventLoop::init()
 // the event register is already set and wfe returns at once; otherwise the
 // core sleeps until the interrupt wakes it. A wake-up for any other reason
 // (another interrupt, a sev from the other core) just goes round the loop
-// again.
+// again, kicking the watchdog: every interrupt taken wakes wfe, so with a
+// periodic one (the scheduler tick) the loop goes round at least that often.
 void EventLoop::wait_for_message(ipi_msg &msg)
 {
-    while (!ipi_receive(IPI_LINUX, &msg))
+    for (;;) {
+        if (wdt_enabled_)
+            wdt_kick();
+        if (ipi_receive(IPI_LINUX, &msg))
+            return;
         __asm__ volatile("wfe" ::: "memory");
+    }
 }
 
 void EventLoop::handle_message(const ipi_msg &msg)

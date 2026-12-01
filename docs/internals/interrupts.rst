@@ -49,7 +49,10 @@ Connects one SPI. IDs below 32 and above the line count are refused.
 ``gic_enable()`` / ``gic_disable()`` then set or clear its bit in
 ``GICD_ISENABLER`` / ``GICD_ICENABLER``. The trigger type
 (``GICD_ICFGR``, level or edge) is left at its reset value; the IPI interrupts
-are level-sensitive.
+are level-sensitive. ``gic_set_edge(id)`` makes one edge-triggered, for a
+source that only pulses its line (the watchdog). ``GICD_ICFGR`` packs 16
+interrupts per word, so this is a read-modify-write of a word the other core
+may share.
 
 The IRQ path
 ~~~~~~~~~~~~

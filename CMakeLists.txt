@@ -219,6 +219,7 @@ function(add_r5_firmware core)
         src/hal/ttc.cpp
         src/hal/fiq.cpp
         src/hal/rtc.cpp
+        src/hal/wdt.cpp
     )
     target_include_directories(${tgt} PRIVATE src src/core src/hal ${CMAKE_BINARY_DIR}/generated)
     add_dependencies(${tgt} git_version)

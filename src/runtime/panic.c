@@ -22,6 +22,13 @@
  * there is the System stack overflowing.
  */
 extern uint8_t _stack_end[];
+
+/*
+ * Linker script: the top of the IRQ stack. IRQHandler (asm_vectors.S) starts
+ * with stmdb sp!, {r0-r3, r12, lr}: the interrupted lr + 4 is the word just
+ * below it.
+ */
+extern uint8_t __irq_stack[];
 #define STACK_OVERFLOW_ZONE 0x10000U
 
 /* Faulting instruction addresses, stored by the BSP's exception entries */
@@ -46,6 +53,7 @@ static const char *const reason_text[] = {
     [PANIC_ASSERT] = "assertion failed",
     [PANIC_PURE_VIRTUAL] = "pure virtual function called",
     [PANIC_UNEXPECTED_EXCEPTION] = "unexpected exception",
+    [PANIC_WATCHDOG] = "watchdog expired",
 };
 
 /* ---- CPU state ------------------------------------------------------------ */
@@ -275,6 +283,22 @@ __attribute__((noreturn)) void panic_from(enum panic_reason reason, uintptr_t ca
 
     /* pc: where the failing code called in from; bit 0 is the Thumb bit */
     report(reason, (uint32_t)caller & ~1U, cpsr, (uint32_t)caller, read_sp(), 0U, 0U, detail);
+}
+
+__attribute__((noreturn)) void panic_interrupted(enum panic_reason reason, const char *detail)
+{
+    uint32_t spsr = read_spsr();
+    /* The IRQ's return address: the saved lr, minus 4 */
+    uint32_t pc = *(volatile uint32_t *)((uintptr_t)__irq_stack - 4U) - 4U;
+    uint32_t sp, lr;
+
+    __asm__ volatile("cpsid if" ::: "memory");
+    if (panicking)
+        halt();
+    panicking = 1;
+
+    banked_sp_lr(spsr & CPSR_MODE_MASK, &sp, &lr);
+    report(reason, pc, spsr, lr, sp, 0U, 0U, detail);
 }
 
 __attribute__((noreturn)) void panic(enum panic_reason reason, const char *detail)

@@ -43,6 +43,17 @@ API
       ``nullptr`` restores the git commit. Either way the reply ends with
       `` (TCM)`` or `` (DDR)``.
 
+   .. cpp:function:: void set_watchdog(std::uint32_t timeout_ms, wdt_action action = WDT_ACTION_IRQ, std::uint8_t priority = watchdog_priority)
+
+      Runs the LPD watchdog with ``timeout_ms``, kicked by the loop every time
+      it wakes up (see :doc:`watchdog`). Call before :cpp:func:`run`, which
+      panics (``abort()`` reason) if the watchdog cannot be started. Off by
+      default.
+
+   .. cpp:member:: static constexpr std::uint8_t watchdog_priority = 0x80
+
+      GIC priority of the watchdog interrupt: above the scheduler tick's.
+
    .. cpp:function:: void run()
 
       Declared ``[[noreturn]]``. Sets up the hardware and serves Linux's
@@ -128,4 +139,6 @@ One handler per type
    dispatching does it on its own payload.
 
 Idle
-   Between messages the core sleeps in ``wfe``, with interrupts enabled.
+   Between messages the core sleeps in ``wfe``, with interrupts enabled. Any
+   interrupt wakes it; the loop then kicks the watchdog, if set, and checks
+   for a message.

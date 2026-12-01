@@ -33,7 +33,16 @@
 //
 // Handlers are plain function pointers with a context pointer for the
 // application's state, in a fixed table: no heap. They run in the loop, not
-// in interrupt context, so they may take their time.
+// in interrupt context, so they may take their time, as long as it is less
+// than the watchdog's timeout if there is one.
+//
+// Optionally the loop runs the LPD watchdog (wdt.h), set_watchdog() before
+// run(): it kicks it every time it wakes up, so the watchdog expires if the
+// loop stops going round, be it a handler that hangs or interrupt handlers
+// (scheduler tasks) that starve it. The loop only wakes on interrupts:
+// something must interrupt more often than the timeout, e.g. R5_0's 1 ms
+// scheduler tick. With WDT_ACTION_IRQ, expiry is a panic(PANIC_WATCHDOG)
+// recording where the loop was stuck.
 
 #ifndef USCOPE_EVENT_LOOP_HPP
 #define USCOPE_EVENT_LOOP_HPP
@@ -43,6 +52,7 @@
 
 #include "ipc.h"
 #include "ipi.h"
+#include "wdt.h"
 
 namespace uscope {
 
@@ -72,6 +82,23 @@ public:
     // commit.
     void set_version(const char *text) { version_ = text; }
 
+    // Run the LPD watchdog with `timeout_ms` (wdt_start()), kicked by the
+    // loop. Before run(); run() panics (PANIC_ABORT) if it cannot be started.
+    // With WDT_ACTION_IRQ, expiry panics (PANIC_WATCHDOG); its interrupt has
+    // priority `priority`.
+    void set_watchdog(std::uint32_t timeout_ms, wdt_action action = WDT_ACTION_IRQ,
+                      std::uint8_t priority = watchdog_priority)
+    {
+        wdt_enabled_ = true;
+        wdt_timeout_ms_ = timeout_ms;
+        wdt_action_ = action;
+        wdt_priority_ = priority;
+    }
+
+    // Above the scheduler tick's GIC_PRIO_DEFAULT: served first when both are
+    // pending (but IRQ handlers do not nest, so it cannot interrupt a task)
+    static constexpr std::uint8_t watchdog_priority = 0x80;
+
     // Set up the hardware and serve events forever
     [[noreturn]] void run();
 
@@ -83,6 +110,7 @@ private:
     };
 
     void init();
+    void start_watchdog();
     void wait_for_message(ipi_msg &msg);
     void handle_message(const ipi_msg &msg);
     void map_window(std::uint32_t addr, std::uint32_t size);
@@ -93,6 +121,10 @@ private:
     Entry handlers_[max_handlers] = {};
     std::size_t n_handlers_ = 0;
     const char *version_ = nullptr;
+    bool wdt_enabled_ = false;              // set_watchdog() was called
+    std::uint32_t wdt_timeout_ms_ = 0;
+    wdt_action wdt_action_ = WDT_ACTION_IRQ;
+    std::uint8_t wdt_priority_ = watchdog_priority;
 };
 
 } // namespace uscope

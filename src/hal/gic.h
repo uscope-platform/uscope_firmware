@@ -37,6 +37,13 @@ void gic_init(void);
  */
 int gic_connect(unsigned int id, gic_handler_t handler, void *ctx, uint8_t priority);
 
+/*
+ * Make interrupt `id` edge-triggered (GICD_ICFGR), for a source that only
+ * pulses its line. Interrupts are otherwise left at their reset trigger
+ * type. Call between gic_connect() and gic_enable().
+ */
+void gic_set_edge(unsigned int id);
+
 void gic_enable(unsigned int id);
 void gic_disable(unsigned int id);
 

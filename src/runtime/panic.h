@@ -36,6 +36,7 @@ enum panic_reason {
     PANIC_ASSERT = 7,               /* a failed assert() */
     PANIC_PURE_VIRTUAL = 8,         /* a pure virtual function was called */
     PANIC_UNEXPECTED_EXCEPTION = 9, /* SVC or FIQ: nothing uses them */
+    PANIC_WATCHDOG = 10,            /* the watchdog expired (WDT_ACTION_IRQ) */
 };
 
 /*
@@ -69,6 +70,14 @@ __attribute__((noreturn)) void panic(enum panic_reason reason, const char *detai
  * hooks like abort(), which report their own caller) */
 __attribute__((noreturn)) void panic_from(enum panic_reason reason, uintptr_t caller,
                                           const char *detail);
+
+/*
+ * The same, from an IRQ handler: records the interrupted context (pc, cpsr,
+ * sp, lr), i.e. where the code that should have prevented the interrupt was,
+ * instead of the handler. IRQ handlers only: it reads the return address the
+ * IRQ entry saved at the top of the IRQ stack, and IRQs do not nest.
+ */
+__attribute__((noreturn)) void panic_interrupted(enum panic_reason reason, const char *detail);
 
 /* exit()/_exit(): PANIC_EXIT, with the exit status in the report */
 __attribute__((noreturn)) void panic_exit(int status, uintptr_t caller);

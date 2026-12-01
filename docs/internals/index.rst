@@ -17,4 +17,5 @@ everything sits in memory, and how the cores and Linux talk to each other.
    shared_memory
    event_loop
    scheduler
+   watchdog
    limitations

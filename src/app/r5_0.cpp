@@ -2,7 +2,9 @@
 // once the CPU, MPU, caches and C runtime are set up.
 //
 // The scheduler runs the tasks from TTC3's 1 ms tick, in interrupt context;
-// the event loop is the background, serving Linux's messages in between.
+// the event loop is the background, serving Linux's messages in between. The
+// loop kicks the LPD watchdog every time the tick (or anything else) wakes
+// it: if it stops going round for watchdog_ms, the firmware panics.
 //
 // For now the tasks are a test load: three tasks that each busy-wait a set
 // time, so the scheduler's timing can be checked from Linux (shm_echo stats,
@@ -31,6 +33,9 @@ namespace {
 constexpr std::uint32_t MSG_SCHED_STATS = 0x100;
 constexpr std::uint32_t MSG_SCHED_RESET = 0x101;
 constexpr std::uint32_t MSG_SCHED_LOAD = 0x102;
+
+// Watchdog timeout: the event loop must go round at least this often
+constexpr std::uint32_t watchdog_ms = 100;
 
 constexpr std::size_t name_bytes = 16;      // task name in a stats reply
 constexpr std::size_t words_per_task = 3 + name_bytes / 4;
@@ -129,6 +134,11 @@ int main()
     loop.on_message(MSG_SCHED_STATS, sched_stats);
     loop.on_message(MSG_SCHED_RESET, sched_reset);
     loop.on_message(MSG_SCHED_LOAD, sched_load);
+
+    // On expiry: panic, with a crash record (WDT_ACTION_IRQ, the default),
+    // or WDT_ACTION_RESET for the PMU's reset, which also catches a task
+    // stuck in the tick interrupt
+    loop.set_watchdog(watchdog_ms, WDT_ACTION_IRQ);
 
     sched.start();
     loop.run();

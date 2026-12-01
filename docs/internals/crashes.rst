@@ -48,6 +48,10 @@ What ends in ``panic()``
      - unexpected exception
      - SVC, or a FIQ nothing connected (an application connects FIQ to its PL
        interrupt handler with ``fiq_connect()``)
+   * - 10
+     - watchdog expired
+     - the event loop did not go round within the watchdog's timeout
+       (:doc:`watchdog`); the record holds where it was interrupted
 
 The CPU exceptions reach ``panic.c`` through the BSP's exception table:
 ``panic_init()`` registers its handlers with ``Xil_ExceptionRegisterHandler()``
@@ -180,6 +184,11 @@ and the failing code's registers belong to another one:
   banked in any mode.
 * ``fsr``, ``far``: read from CP15 (``DFSR``/``DFAR`` for data aborts,
   ``IFSR``/``IFAR`` for prefetch aborts).
+
+``panic_interrupted()``, called from an IRQ handler (the watchdog's), records
+the interrupted context the same way: ``cpsr`` from the IRQ mode's ``SPSR``,
+``sp`` and ``lr`` banked, and ``pc`` from the ``lr`` that ``IRQHandler``
+pushed at the top of the IRQ stack, minus 4.
 
 The SVC and FIQ handlers record no ``pc``: the BSP's entries for them do not
 save it.

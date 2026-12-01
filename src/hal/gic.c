@@ -20,6 +20,7 @@
 #define GICD_ICPENDR(n)     REG32(GICD_BASE + 0x280 + 4 * (n))
 #define GICD_IPRIORITYR(id) REG8(GICD_BASE + 0x400 + (id))
 #define GICD_ITARGETSR(id)  REG8(GICD_BASE + 0x800 + (id))
+#define GICD_ICFGR(n)       REG32(GICD_BASE + 0xC00 + 4 * (n))
 
 #define GICC_CTLR           REG32(GICC_BASE + 0x00)
 #define GICC_PMR            REG32(GICC_BASE + 0x04)
@@ -95,4 +96,21 @@ void gic_enable(unsigned int id)
 void gic_disable(unsigned int id)
 {
     GICD_ICENABLER(id / 32U) = 1U << (id % 32U);
+}
+
+void gic_set_edge(unsigned int id)
+{
+    /*
+     * Two bits per interrupt, the upper one 1 for edge. The word is shared
+     * with 15 other interrupts, possibly the other core's: a read-modify-write
+     * with IRQs masked, which is enough as long as the other core does not
+     * reconfigure its interrupts in the same word at the same moment.
+     */
+    uint32_t cpsr;
+
+    if (id >= n_irqs || id < 32U)   /* SGIs and PPIs have a fixed type */
+        return;
+    __asm__ volatile("mrs %0, cpsr\n\tcpsid i" : "=r"(cpsr) :: "memory");
+    GICD_ICFGR(id / 16U) |= 2U << (2U * (id % 16U));
+    __asm__ volatile("msr cpsr_c, %0" :: "r"(cpsr) : "memory");
 }
