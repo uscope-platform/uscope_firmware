@@ -30,11 +30,11 @@ The watchdog cannot report every hang
    watchdog's interrupt in: the core hangs without a crash record.
    ``WDT_ACTION_RESET`` catches it, without a record (see :doc:`watchdog`).
 
-R5_1's stall is only logged
-   R5_0 detects R5_1 stalling and logs it, and calls ``on_stall`` if one is
-   given; R5_0's application gives none yet, so nothing else happens: R5_1
-   is not reported to Linux as crashed, and the PL is not put in a safe
-   state (see :doc:`watchdog`).
+A stalled R5_1 has no crash record
+   R5_0 reports R5_1's stall to Linux, but cannot see where R5_1 was stuck:
+   no ``pc``, only its heartbeat counts. Nothing puts the PL in a safe state
+   unless the application gives ``supervise_r5_1()`` an ``on_stall`` handler
+   that does (see :doc:`watchdog`).
 
 R5_1 is watched only while R5_0 runs
    R5_1 has no watchdog of its own: while R5_0 is stopped or crashed, nobody

@@ -24,7 +24,9 @@
 //             heartbeat from an earlier run is not taken for a live one
 //   running   the count moves: supervised
 //   stalled   the count has not moved for the timeout. The handler, if any,
-//             runs once; the count moving again goes back to running
+//             runs once, first; then R5_0 tells Linux (IPI_MSG_PEER_STALLED),
+//             and ucube_lkm reports R5_1 to remoteproc as crashed. The count
+//             moving again goes back to running
 //
 // Each transition is logged. R5_0 checks the power state before reading R5_1's
 // TCM, and reads it with probe_read32(): if remoteproc powers it off between
@@ -58,6 +60,7 @@ private:
     enum class State { off, waiting, running, stalled };
 
     void check(std::uint32_t now);
+    void report_stall(std::uint32_t loop);
     void enter(State state, const char *what);
 
     State state_ = State::off;

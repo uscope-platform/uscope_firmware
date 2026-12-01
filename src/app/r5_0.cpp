@@ -5,7 +5,8 @@
 // the event loop is the background, serving Linux's messages in between. The
 // loop kicks the LPD watchdog every time the tick (or anything else) wakes
 // it: if it stops going round for watchdog_ms, the firmware panics. It also
-// watches R5_1's heartbeat, and logs when R5_1 stalls for r5_1_timeout_ms.
+// watches R5_1's heartbeat, and tells Linux when R5_1 stalls for
+// r5_1_timeout_ms.
 //
 // For now the tasks are a test load: three tasks that each busy-wait a set
 // time, so the scheduler's timing can be checked from Linux (shm_echo stats,
@@ -186,8 +187,10 @@ int main()
     // with IRQs masked
     loop.set_watchdog(watchdog_ms, WDT_ACTION_IRQ);
 
-    // Watch R5_1 (supervisor.hpp). What to do when it stalls is still to be
-    // decided: for now the supervisor only logs it.
+    // Watch R5_1 (supervisor.hpp). When it stalls, the supervisor tells
+    // Linux, which reports R5_1 to remoteproc as crashed. A handler to run
+    // first, on R5_0, e.g. to put the PL in a safe state:
+    //   loop.supervise_r5_1(r5_1_timeout_ms, on_r5_1_stall, &state);
     loop.supervise_r5_1(r5_1_timeout_ms);
 
     sched.start();

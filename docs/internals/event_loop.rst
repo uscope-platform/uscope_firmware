@@ -57,9 +57,10 @@ API
 
    .. cpp:function:: void supervise_r5_1(std::uint32_t timeout_ms, Supervisor::Handler on_stall = nullptr, void *ctx = nullptr)
 
-      R5_0 only: watches R5_1's heartbeat, and calls ``on_stall(ctx)``, if
-      given, when R5_1's event loop has not gone round for ``timeout_ms`` (4
-      to 10 000). Call before :cpp:func:`run`, which panics (``abort()``
+      R5_0 only: watches R5_1's heartbeat. When R5_1's event loop has not
+      gone round for ``timeout_ms`` (4 to 10 000), it calls
+      ``on_stall(ctx)``, if given, then tells Linux, which treats R5_1 as
+      crashed. Call before :cpp:func:`run`, which panics (``abort()``
       reason) if it cannot be started, or on R5_1. Off by default. See
       :doc:`watchdog`.
 

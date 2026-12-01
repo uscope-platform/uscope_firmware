@@ -120,8 +120,8 @@ priority. So R5_0 watches it (``src/core/supervisor.hpp``):
 
 .. code-block:: cpp
 
-   loop.supervise_r5_1(100);                    // R5_0 only: 100 ms, log only
-   // loop.supervise_r5_1(100, on_stall, &ctx); // on_stall(ctx) when it stalls
+   loop.supervise_r5_1(100);                    // R5_0 only: 100 ms
+   // loop.supervise_r5_1(100, on_stall, &ctx); // on_stall(ctx) first, when it stalls
 
 Each core's event loop counts its wake-ups in its **heartbeat**, 32 bytes at
 the end of BTCM, just below the crash record (``src/core/heartbeat.h``):
@@ -181,8 +181,9 @@ R5_1 may be off, start, crash or stop at any time, in any order with R5_0:
    * - running
      - The count moves: supervised.
    * - stalled
-     - The count has not moved for the timeout. ``on_stall`` runs once;
-       the count moving again goes back to running.
+     - The count has not moved for the timeout. ``on_stall`` runs once,
+       first, on R5_0 (e.g. to put the PL in a safe state); then R5_0 tells
+       Linux (below). The count moving again goes back to running.
 
 The transitions are logged in R5_0's log: ``supervisor: R5_1 found,
 waiting for its heartbeat to move``, ``supervised``, ``stalled, no heartbeat
@@ -193,6 +194,19 @@ The count stops whenever R5_1's event loop does not go round: a message
 handler longer than the timeout counts as a stall too. ``irq`` is published
 but not checked: what to do when the control loop stops is up to the
 application.
+
+On a stall, R5_0 sends Linux ``IPI_MSG_PEER_STALLED`` on its own IPI
+channel (see :doc:`interrupts`), and ``ucube_lkm`` treats R5_1 as crashed,
+as if it had sent ``IPI_MSG_CRASH`` itself, but without a crash record:
+
+.. code-block:: text
+
+   ucube_lkm ...: R5_1 stalled: no heartbeat for 100 ms (seen by R5_0)
+   ucube_lkm ...:   event loop count 4711  interrupt count 0
+
+remoteproc marks R5_1 crashed, and readers of ``/dev/uscope_shm_1`` get
+``EIO``, until R5_1 is restarted (see :doc:`crashes`). The supervisor then
+finds R5_1 again on its own.
 
 R5_1's test application answers ``HANG`` (type ``0x103``) by starving its
 event loop. ``shm_echo log`` prints a core's log without sending anything:

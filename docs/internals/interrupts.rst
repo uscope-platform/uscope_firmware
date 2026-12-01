@@ -199,6 +199,11 @@ application's data goes through the shared memory window.
      - R5 to Linux
      - The core stopped in ``panic()``: ``data[]`` is its crash record
        (see :doc:`crashes`).
+   * - ``IPI_MSG_PEER_STALLED`` ``0x55490004``
+     - R5_0 to Linux
+     - The other core stopped answering (see :doc:`watchdog`): ``data[0]``
+       the core (1), ``data[1]`` how long its heartbeat has not moved in ms,
+       ``data[2]`` its event loop count, ``data[3]`` its interrupt count.
 
 The same definitions are in ``ucube_lkm.h`` (``struct ucube_ipi_msg``,
 ``RPU_IPI_*``).

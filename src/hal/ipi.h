@@ -66,6 +66,11 @@ struct ipi_msg {
 /* R5 -> Linux: the core has stopped in panic(). data[] is its crash record
  * without the magic: reason, pc, cpsr, lr, sp, fsr, far (panic.h). */
 #define IPI_MSG_CRASH       0x55490003U
+/* R5_0 -> Linux: the other core stopped answering (R5_0's supervisor,
+ * supervisor.hpp). data[0] the core that stalled (1), data[1] how long its
+ * heartbeat has not moved, in ms, data[2] its event loop count, data[3] its
+ * interrupt count (heartbeat.h). */
+#define IPI_MSG_PEER_STALLED 0x55490004U
 
 /*
  * Accept messages from Linux and connect the IPI interrupt. A message Linux

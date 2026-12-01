@@ -7,6 +7,7 @@
 
 #include "gic.h"
 #include "heartbeat.h"
+#include "ipi.h"
 #include "panic.h"
 #include "regs/pmu.hpp"
 #include "ttc.h"
@@ -17,6 +18,7 @@ namespace {
 
 constexpr std::uintptr_t peer_magic = HEARTBEAT_R5_1_ADDR + offsetof(struct heartbeat, magic);
 constexpr std::uintptr_t peer_loop = HEARTBEAT_R5_1_ADDR + offsetof(struct heartbeat, loop);
+constexpr std::uintptr_t peer_irq = HEARTBEAT_R5_1_ADDR + offsetof(struct heartbeat, irq);
 constexpr std::uintptr_t peer_crash_magic =
     CRASH_RECORD_R5_1_ADDR + offsetof(struct crash_record, magic);
 constexpr std::uint32_t counts_per_ms = TTC_CLK_HZ / 1000;
@@ -150,10 +152,13 @@ void Supervisor::check(std::uint32_t now)
     case State::running:
         if (!moved && now - last_change_ >= timeout_counts_) {
             enter(State::stalled, nullptr);
-            std::printf("supervisor: R5_1 stalled, no heartbeat for %lu ms\n",
-                        static_cast<unsigned long>(timeout_ms_));
+            // The application first (e.g. tripping the PL: time-critical),
+            // then Linux
             if (on_stall_)
                 on_stall_(ctx_);
+            report_stall(loop);
+            std::printf("supervisor: R5_1 stalled, no heartbeat for %lu ms\n",
+                        static_cast<unsigned long>(timeout_ms_));
         }
         break;
     case State::stalled:
@@ -161,6 +166,23 @@ void Supervisor::check(std::uint32_t now)
             enter(State::running, "heartbeat back");
         break;
     }
+}
+
+// Tell Linux: ucube_lkm reports R5_1 to remoteproc as crashed and fails its
+// readers, as for a crash R5_1 reported itself
+void Supervisor::report_stall(std::uint32_t loop)
+{
+    std::uint32_t irq = 0;
+
+    (void)probe_read32(peer_irq, &irq);     // 0 if it cannot be read
+
+    const ipi_msg msg = {
+        .cmd = IPI_MSG_PEER_STALLED,
+        .data = {1, timeout_ms_, loop, irq},
+    };
+
+    if (ipi_send(IPI_LINUX, &msg) != 0)
+        std::printf("supervisor: could not tell Linux\n");
 }
 
 void Supervisor::enter(State state, const char *what)
