@@ -24,6 +24,15 @@ typedef void (*gic_handler_t)(void *ctx);
 #define GIC_PRIO_DEFAULT    0xA0U
 
 /*
+ * Software-generated interrupts: IDs 0-15, raised by one core on another by
+ * writing GICD_SGIR. Signalled as IRQ, like everything from the GIC, so never
+ * above the FIQ. SGI 0 wakes a core's event loop (EventLoop enables it on
+ * every core); taking it does nothing else.
+ */
+#define GIC_SGI_COUNT       16U
+#define GIC_SGI_WAKE        0U
+
+/*
  * Set up this core's CPU interface, enable the distributor and install the
  * GIC dispatcher as the IRQ exception handler. IRQs stay masked in the CPU
  * until irq_enable().
@@ -46,6 +55,15 @@ void gic_set_edge(unsigned int id);
 
 void gic_enable(unsigned int id);
 void gic_disable(unsigned int id);
+
+/*
+ * Let SGI `id` in on this core, with `priority`. No handler: the dispatcher
+ * acknowledges and ends it, and taking it wakes the core from wfe.
+ */
+void gic_enable_sgi(unsigned int id, uint8_t priority);
+
+/* Raise SGI `id` on core `core` (0: R5_0, 1: R5_1) */
+void gic_send_sgi(unsigned int id, unsigned int core);
 
 /* Unmask / mask IRQs in this CPU (CPSR.I) */
 static inline void irq_enable(void)

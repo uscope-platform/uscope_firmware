@@ -22,6 +22,7 @@
 #define GICD_IPRIORITYR(id) REG8(GICD_BASE + 0x400 + (id))
 #define GICD_ITARGETSR(id)  REG8(GICD_BASE + 0x800 + (id))
 #define GICD_ICFGR(n)       REG32(GICD_BASE + 0xC00 + 4 * (n))
+#define GICD_SGIR           REG32(GICD_BASE + 0xF00)
 
 #define GICC_CTLR           REG32(GICC_BASE + 0x00)
 #define GICC_PMR            REG32(GICC_BASE + 0x04)
@@ -144,4 +145,21 @@ void gic_set_edge(unsigned int id)
     __asm__ volatile("mrs %0, cpsr\n\tcpsid i" : "=r"(cpsr) :: "memory");
     GICD_ICFGR(id / 16U) |= 2U << (2U * (id % 16U));
     __asm__ volatile("msr cpsr_c, %0" :: "r"(cpsr) : "memory");
+}
+
+void gic_enable_sgi(unsigned int id, uint8_t priority)
+{
+    if (id >= GIC_SGI_COUNT)
+        return;
+    /* Banked per core: this core's priority and enable for that SGI */
+    GICD_IPRIORITYR(id) = priority;
+    GICD_ISENABLER(0) = 1U << id;
+}
+
+void gic_send_sgi(unsigned int id, unsigned int core)
+{
+    if (id >= GIC_SGI_COUNT || core > 1U)
+        return;
+    /* Target list filter 0: to the cores in the list, here just `core` */
+    GICD_SGIR = ((1U << core) << 16) | id;
 }

@@ -16,6 +16,12 @@ Interrupt IDs 0–15 are software-generated (SGIs), 16–31 per-core peripheral
 interrupts (PPIs) and 32 upwards shared peripheral interrupts (SPIs), where
 every ZynqMP peripheral comes in.
 
+One SGI is used: ``GIC_SGI_WAKE`` (0), which one core raises on the other
+with ``gic_send_sgi(id, core)`` (a ``GICD_SGIR`` write) to wake its event
+loop. Every event loop lets it in with ``gic_enable_sgi()`` at priority
+``0xE0``, the lowest let through, and no handler: the dispatcher
+acknowledges and ends it. SGI priority and enable bits are banked per core.
+
 The driver is ``src/hal/gic.c``. Since the distributor is shared, each core
 only touches the registers of the interrupts it connects, and routes those
 to itself; the only global write is enabling the distributor.
