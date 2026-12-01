@@ -18,6 +18,14 @@
 //   type 0x102  SCHED_LOAD   data[0] task index, data[1] busy time in us: how
 //                            long that task now runs. Reply: no data; a bad
 //                            index is ignored
+//
+// and a watchdog test (shm_echo hang):
+//
+//   type 0x103  HANG         data[0] 0: this handler spins forever, starving
+//                            the event loop; no reply. data[0] 1: task
+//                            data[1] spins forever from its next run. Reply:
+//                            no data; a bad index is ignored. Either way the
+//                            watchdog expires watchdog_ms later.
 
 #include <cstddef>
 #include <cstdint>
@@ -33,6 +41,10 @@ namespace {
 constexpr std::uint32_t MSG_SCHED_STATS = 0x100;
 constexpr std::uint32_t MSG_SCHED_RESET = 0x101;
 constexpr std::uint32_t MSG_SCHED_LOAD = 0x102;
+constexpr std::uint32_t MSG_HANG = 0x103;
+
+constexpr std::uint32_t HANG_LOOP = 0;      // HANG data[0]: in the event loop
+constexpr std::uint32_t HANG_TASK = 1;      // in a scheduler task
 
 // Watchdog timeout: the event loop must go round at least this often
 constexpr std::uint32_t watchdog_ms = 100;
@@ -40,18 +52,32 @@ constexpr std::uint32_t watchdog_ms = 100;
 constexpr std::size_t name_bytes = 16;      // task name in a stats reply
 constexpr std::size_t words_per_task = 3 + name_bytes / 4;
 
-// A test task: busy-waits `busy_us` every time it runs
+// A test task: busy-waits `busy_us` every time it runs, or forever once
+// `hang` is set
 struct Load {
     volatile std::uint32_t busy_us;
+    volatile bool hang;
 };
 
-Load loads[] = {{100}, {300}, {500}};
+Load loads[] = {{100, false}, {300, false}, {500, false}};
+
+constexpr std::size_t n_loads = sizeof(loads) / sizeof(loads[0]);
+
+// Spin until the watchdog stops the core
+[[noreturn]] void spin_forever()
+{
+    for (;;)
+        __asm__ volatile("" ::: "memory");
+}
 
 TCM_CODE void busy_task(void *ctx)
 {
-    const std::uint32_t counts = static_cast<Load *>(ctx)->busy_us * (TTC_CLK_HZ / 1'000'000);
+    Load &load = *static_cast<Load *>(ctx);
+    const std::uint32_t counts = load.busy_us * (TTC_CLK_HZ / 1'000'000);
     const std::uint32_t start = ttc_now();
 
+    if (load.hang)
+        spin_forever();
     while (ttc_now() - start < counts)
         ;
 }
@@ -110,8 +136,23 @@ void sched_load(volatile ipc_message &msg, std::size_t, void *)
 {
     const std::uint32_t index = msg.message_data[0];
 
-    if (msg.message_size >= 8 && index < sizeof(loads) / sizeof(loads[0]))
+    if (msg.message_size >= 8 && index < n_loads)
         loads[index].busy_us = msg.message_data[1];
+    msg.message_size = 0;
+}
+
+// HANG: make the event loop or a task hang, for the watchdog to catch
+void hang(volatile ipc_message &msg, std::size_t, void *)
+{
+    const std::uint32_t where = msg.message_size >= 4 ? msg.message_data[0] : HANG_LOOP;
+
+    if (where == HANG_LOOP)
+        spin_forever();
+
+    const std::uint32_t index = msg.message_data[1];
+
+    if (where == HANG_TASK && msg.message_size >= 8 && index < n_loads)
+        loads[index].hang = true;
     msg.message_size = 0;
 }
 
@@ -134,6 +175,7 @@ int main()
     loop.on_message(MSG_SCHED_STATS, sched_stats);
     loop.on_message(MSG_SCHED_RESET, sched_reset);
     loop.on_message(MSG_SCHED_LOAD, sched_load);
+    loop.on_message(MSG_HANG, hang);
 
     // On expiry: panic, with a crash record (WDT_ACTION_IRQ, the default),
     // or WDT_ACTION_RESET for the PMU's reset, which also catches code stuck
