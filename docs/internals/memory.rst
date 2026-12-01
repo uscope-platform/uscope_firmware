@@ -49,8 +49,8 @@ Linker scripts
      MEMORY
      {
          ATCM (rwx) : ORIGIN = 0x00000000, LENGTH = 64K
-         BTCM (rw)  : ORIGIN = 0x00020000, LENGTH = 64K - 32
-         CRASH (rw) : ORIGIN = 0x00020000 + 64K - 32, LENGTH = 32
+         BTCM (rw)  : ORIGIN = 0x00020000, LENGTH = 64K - 64
+         CRASH (rw) : ORIGIN = 0x00020000 + 64K - 64, LENGTH = 64
      }
 
      REGION_ALIAS("REGION_BOOT", ATCM);
@@ -116,9 +116,13 @@ Section placement
    * - ``.sbss``, ``.bss``
      - DATA
      - Zero-initialised variables, ``NOLOAD``, cleared by ``xil-crt0.S``.
+   * - ``.heartbeat``
+     - CRASH
+     - The heartbeat, ``NOLOAD``, at ``0x2FFC0``: R5_0 reads R5_1's (see
+       :doc:`watchdog`).
    * - ``.crash_record``
      - CRASH
-     - The crash record, ``NOLOAD``, see :doc:`crashes`.
+     - The crash record, ``NOLOAD``, the last 32 bytes, see :doc:`crashes`.
 
 The stacks
 ~~~~~~~~~~
@@ -250,8 +254,9 @@ other core. The table is in ``Init_MPU()`` (``mpu_r5.c``):
    * - 7
      - ``0xFFE00000``
      - 1 MiB
-     - **no access**
-     - both RPU cores' TCM through their global addresses
+     - device, **read-only**, execute-never
+     - both RPU cores' TCM through their global addresses: R5_0 reads R5_1's
+       heartbeat and crash record, a write faults
    * - 8
      - ``0xFFFC0000``
      - 256 KiB
@@ -315,7 +320,8 @@ of ``r5_<core>.ld``, which places:
 * in ATCM: the vectors, the boot code, ``.bootdata`` (written by
   ``Init_MPU()`` before the MPU is on) and functions marked ``TCM_CODE``;
 * in BTCM: the stacks, then variables marked ``TCM_DATA``, and at its end the
-  crash record, which Linux reads through the core's global TCM address;
+  heartbeat and the crash record, which the other core and Linux read
+  through the core's global TCM address;
 * in the DDR code half: ``.text``, ``.rodata`` and the other read-only
   sections;
 * in the DDR data half: ``.data``, ``.sbss`` and ``.bss``.

@@ -4,7 +4,8 @@
 // The scheduler runs the tasks from TTC3's 1 ms tick, in interrupt context;
 // the event loop is the background, serving Linux's messages in between. The
 // loop kicks the LPD watchdog every time the tick (or anything else) wakes
-// it: if it stops going round for watchdog_ms, the firmware panics.
+// it: if it stops going round for watchdog_ms, the firmware panics. It also
+// watches R5_1's heartbeat, and logs when R5_1 stalls for r5_1_timeout_ms.
 //
 // For now the tasks are a test load: three tasks that each busy-wait a set
 // time, so the scheduler's timing can be checked from Linux (shm_echo stats,
@@ -48,6 +49,9 @@ constexpr std::uint32_t HANG_TASK = 1;      // in a scheduler task
 
 // Watchdog timeout: the event loop must go round at least this often
 constexpr std::uint32_t watchdog_ms = 100;
+
+// R5_1 stalls when its event loop does not go round for this long
+constexpr std::uint32_t r5_1_timeout_ms = 100;
 
 constexpr std::size_t name_bytes = 16;      // task name in a stats reply
 constexpr std::size_t words_per_task = 3 + name_bytes / 4;
@@ -181,6 +185,10 @@ int main()
     // or WDT_ACTION_RESET for the PMU's reset, which also catches code stuck
     // with IRQs masked
     loop.set_watchdog(watchdog_ms, WDT_ACTION_IRQ);
+
+    // Watch R5_1 (supervisor.hpp). What to do when it stalls is still to be
+    // decided: for now the supervisor only logs it.
+    loop.supervise_r5_1(r5_1_timeout_ms);
 
     sched.start();
     loop.run();

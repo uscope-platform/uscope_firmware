@@ -211,6 +211,8 @@ function(add_r5_firmware core)
         src/app/r5_${core}.cpp
         src/core/event_loop.cpp
         src/core/scheduler.cpp
+        src/core/supervisor.cpp
+        src/core/heartbeat.c
         # Per-core: the IPI channel and GIC routing depend on R5_CORE
         src/hal/gic.c
         src/hal/irq_nested.S

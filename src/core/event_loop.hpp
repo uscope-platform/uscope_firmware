@@ -52,6 +52,7 @@
 
 #include "ipc.h"
 #include "ipi.h"
+#include "supervisor.hpp"
 #include "wdt.h"
 
 namespace uscope {
@@ -99,6 +100,22 @@ public:
     // so it preempts a task running in the tick (irq_run_nested())
     static constexpr std::uint8_t watchdog_priority = 0x40;
 
+    // GIC_SGI_WAKE, which another core sends to wake this loop: below every
+    // other interrupt, and still let through by the priority mask (0xF0)
+    static constexpr std::uint8_t wake_priority = 0xE0;
+
+    // R5_0 only: watch R5_1's heartbeat (supervisor.hpp), and call
+    // on_stall(ctx), if given, when it stops for `timeout_ms`. Before run();
+    // run() panics (PANIC_ABORT) if it cannot be started.
+    void supervise_r5_1(std::uint32_t timeout_ms, Supervisor::Handler on_stall = nullptr,
+                        void *ctx = nullptr)
+    {
+        supervise_ = true;
+        supervise_timeout_ms_ = timeout_ms;
+        on_stall_ = on_stall;
+        on_stall_ctx_ = ctx;
+    }
+
     // Set up the hardware and serve events forever
     [[noreturn]] void run();
 
@@ -111,6 +128,7 @@ private:
 
     void init();
     void start_watchdog();
+    void start_supervisor();
     void wait_for_message(ipi_msg &msg);
     void handle_message(const ipi_msg &msg);
     void map_window(std::uint32_t addr, std::uint32_t size);
@@ -125,6 +143,11 @@ private:
     std::uint32_t wdt_timeout_ms_ = 0;
     wdt_action wdt_action_ = WDT_ACTION_IRQ;
     std::uint8_t wdt_priority_ = watchdog_priority;
+    bool supervise_ = false;                // supervise_r5_1() was called
+    std::uint32_t supervise_timeout_ms_ = 0;
+    Supervisor::Handler on_stall_ = nullptr;
+    void *on_stall_ctx_ = nullptr;
+    Supervisor supervisor_;
 };
 
 } // namespace uscope

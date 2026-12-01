@@ -30,6 +30,16 @@ The watchdog cannot report every hang
    watchdog's interrupt in: the core hangs without a crash record.
    ``WDT_ACTION_RESET`` catches it, without a record (see :doc:`watchdog`).
 
+R5_1's stall is only logged
+   R5_0 detects R5_1 stalling and logs it, and calls ``on_stall`` if one is
+   given; R5_0's application gives none yet, so nothing else happens: R5_1
+   is not reported to Linux as crashed, and the PL is not put in a safe
+   state (see :doc:`watchdog`).
+
+R5_1 is watched only while R5_0 runs
+   R5_1 has no watchdog of its own: while R5_0 is stopped or crashed, nobody
+   watches R5_1.
+
 Parsing floating point stops the core
    ``strtod``, ``atof`` and ``scanf("%f")`` need the allocator and end in
    ``abort()`` (see :doc:`runtime`). Formatting floating point with

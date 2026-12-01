@@ -228,10 +228,14 @@ void Init_MPU(void)
 	Update_MpuConfig_Array(0xFF000000U, REGION_16M, RegNum, DEVICE_NONSHARED | PRIV_RW_USER_RW | EXECUTE_NEVER);
 	RegNum++;
 
-	/* Inside the lower LPD, keep out of: both RPU cores' TCM through their
-	 * global addresses, and OCM, where the secure firmware (ATF) runs */
-	Xil_SetAttribute(0xFFE00000U, REGION_1M, RegNum, NO_ACCESS | EXECUTE_NEVER);
-	Update_MpuConfig_Array(0xFFE00000U, REGION_1M, RegNum, NO_ACCESS | EXECUTE_NEVER);
+	/* Inside the lower LPD: both RPU cores' TCM through their global
+	 * addresses, read-only (R5_0 reads R5_1's heartbeat there; a wild write
+	 * into the other core still faults), and OCM, where the secure firmware
+	 * (ATF) runs, kept out of */
+	Xil_SetAttribute(0xFFE00000U, REGION_1M, RegNum,
+			 DEVICE_NONSHARED | PRIV_RO_USER_RO | EXECUTE_NEVER);
+	Update_MpuConfig_Array(0xFFE00000U, REGION_1M, RegNum,
+			       DEVICE_NONSHARED | PRIV_RO_USER_RO | EXECUTE_NEVER);
 	RegNum++;
 	Xil_SetAttribute(0xFFFC0000U, REGION_256K, RegNum, NO_ACCESS | EXECUTE_NEVER);
 	Update_MpuConfig_Array(0xFFFC0000U, REGION_256K, RegNum, NO_ACCESS | EXECUTE_NEVER);

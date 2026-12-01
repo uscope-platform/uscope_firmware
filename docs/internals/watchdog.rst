@@ -110,6 +110,98 @@ ends in ``1f`` (System mode) in both cases. ``pc`` tells them apart: inside
 
 Recover the core as after any crash (see :doc:`crashes`).
 
+Supervising R5_1
+----------------
+
+R5_1 has no hardware watchdog: the LPD one is R5_0's, the FPD one Linux's.
+Its worst hangs, a PL interrupt handler that never returns or a PL that
+never releases nFIQ, starve everything on it, FIQ being the highest
+priority. So R5_0 watches it (``src/core/supervisor.hpp``):
+
+.. code-block:: cpp
+
+   loop.supervise_r5_1(100);                    // R5_0 only: 100 ms, log only
+   // loop.supervise_r5_1(100, on_stall, &ctx); // on_stall(ctx) when it stalls
+
+Each core's event loop counts its wake-ups in its **heartbeat**, 32 bytes at
+the end of BTCM, just below the crash record (``src/core/heartbeat.h``):
+
+.. list-table::
+   :header-rows: 1
+
+   * - Offset
+     - Field
+     - Meaning
+   * - ``0x00``
+     - ``magic``
+     - ``0x54414542`` ("BEAT") once the event loop runs; 0 from boot until
+       then
+   * - ``0x04``
+     - ``loop``
+     - event loop wake-ups
+   * - ``0x08``
+     - ``irq``
+     - ``heartbeat_irq()`` calls: the application's interrupts, e.g. its
+       control loop's, counted by its handler
+
+R5_1's is at ``0xFFEBFFC0``, which R5_0 reads through MPU region 7, made
+read-only for this (see :doc:`memory`), together with R5_1's crash record
+right after it: a complete one means R5_1 stopped itself. Linux can read both
+too, with ``devmem``.
+
+Every quarter of the timeout, R5_0's event loop:
+
+#. sends R5_1 a software-generated interrupt through the RPU's GIC
+   (``GIC_SGI_WAKE``, SGI 0). Every event loop lets it in at the lowest
+   priority, ``0xE0``, with no handler: R5_1's loop leaves ``wfe``, goes
+   round once and counts, so an idle R5_1 is woken and needs no timer of its
+   own. It is an IRQ: it never interrupts R5_1's FIQ handler, and an FIQ
+   interrupts it at once.
+#. checks in ``PMU_GLOBAL.PWR_STATE`` that R5_1's BTCM (``TCM1B``) is
+   powered, and only then reads the heartbeat, with ``probe_read32()``: if
+   remoteproc powers it off between the check and the read, the read fails
+   instead of panicking R5_0 (see :doc:`crashes`);
+#. compares the count with the last one.
+
+R5_1 may be off, start, crash or stop at any time, in any order with R5_0:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 15 85
+
+   * - State
+     - Meaning
+   * - off
+     - R5_1's BTCM is not powered, its heartbeat has no magic (not running
+       yet), or its crash record is complete (it stopped itself in
+       ``panic()``). Nothing is checked.
+   * - waiting
+     - The magic is there but the count has not moved yet, so a stale
+       heartbeat from an earlier run is not taken for a live one.
+   * - running
+     - The count moves: supervised.
+   * - stalled
+     - The count has not moved for the timeout. ``on_stall`` runs once;
+       the count moving again goes back to running.
+
+The transitions are logged in R5_0's log: ``supervisor: R5_1 found,
+waiting for its heartbeat to move``, ``supervised``, ``stalled, no heartbeat
+for 100 ms``, ``heartbeat back``, ``stopped``. At start it also logs the
+``PWR_STATE`` value it reads (Linux cannot read that register).
+
+The count stops whenever R5_1's event loop does not go round: a message
+handler longer than the timeout counts as a stall too. ``irq`` is published
+but not checked: what to do when the control loop stops is up to the
+application.
+
+R5_1's test application answers ``HANG`` (type ``0x103``) by starving its
+event loop. ``shm_echo log`` prints a core's log without sending anything:
+
+.. code-block:: console
+
+   $ ./shm_echo hang loop 1      # no reply: R5_1's event loop hangs
+   $ ./shm_echo log 0            # ... supervisor: R5_1 stalled, no heartbeat for 100 ms
+
 The hardware
 ------------
 

@@ -128,6 +128,10 @@ bypassing the GICs and Linux (``src/hal/fiq.h``):
   masks IRQ).
 * The FIQ entry is in ATCM and saves the FPU registers. The handler runs on
   the 1 KiB FIQ stack.
+* **R5_0 watches R5_1** (see :doc:`watchdog`): a handler that never
+  returns, or a source never cleared, starves R5_1's event loop, and R5_0
+  reports the stall. The handler can count its interrupts in the heartbeat
+  with ``heartbeat_irq()``.
 
 Other PL interrupts can come through the RPU GIC, as IDs 121–128
 (``pl_ps_irq0[7:0]``) and 136–143 (``pl_ps_irq1[7:0]``). ``pl_ps_irq0[0]``

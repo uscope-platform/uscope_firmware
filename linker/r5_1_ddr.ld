@@ -18,10 +18,10 @@
 MEMORY
 {
     ATCM (rwx) : ORIGIN = 0x00000000, LENGTH = 64K
-    BTCM (rw)  : ORIGIN = 0x00020000, LENGTH = 64K - 32
+    BTCM (rw)  : ORIGIN = 0x00020000, LENGTH = 64K - 64
 
-    /* The crash record, read by Linux at 0xFFEBFFE0: see r5_1.ld */
-    CRASH (rw) : ORIGIN = 0x00020000 + 64K - 32, LENGTH = 32
+    /* The heartbeat and the crash record, read at 0xFFEBFFC0: see r5_1.ld */
+    CRASH (rw) : ORIGIN = 0x00020000 + 64K - 64, LENGTH = 64
 
     DDR_CODE (rx) : ORIGIN = 0x0A000000, LENGTH = 4M
     DDR_DATA (rw) : ORIGIN = 0x0A400000, LENGTH = 4M

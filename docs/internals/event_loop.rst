@@ -55,6 +55,19 @@ API
       GIC priority of the watchdog interrupt: strictly above the scheduler
       tick's (``0x80``), so it preempts a task.
 
+   .. cpp:function:: void supervise_r5_1(std::uint32_t timeout_ms, Supervisor::Handler on_stall = nullptr, void *ctx = nullptr)
+
+      R5_0 only: watches R5_1's heartbeat, and calls ``on_stall(ctx)``, if
+      given, when R5_1's event loop has not gone round for ``timeout_ms`` (4
+      to 10 000). Call before :cpp:func:`run`, which panics (``abort()``
+      reason) if it cannot be started, or on R5_1. Off by default. See
+      :doc:`watchdog`.
+
+   .. cpp:member:: static constexpr std::uint8_t wake_priority = 0xE0
+
+      GIC priority of ``GIC_SGI_WAKE``, the software interrupt another core
+      sends to wake this loop: below every other interrupt.
+
    .. cpp:function:: void run()
 
       Declared ``[[noreturn]]``. Sets up the hardware and serves Linux's
@@ -112,9 +125,14 @@ The error reply's data:
 How it works
 ------------
 
-* ``run()`` sets up the GIC and the IPI channel, enables IRQs, then waits
-  for IPI messages in ``wfe``. The IPI interrupt queues each message and
-  executes ``sev``, so a message arriving just before ``wfe`` is not missed.
+* ``run()`` sets up the GIC and the IPI channel, lets in ``GIC_SGI_WAKE``,
+  starts the watchdog and the supervisor if asked to, sets the heartbeat's
+  magic, enables IRQs, then waits for IPI messages in ``wfe``. The IPI
+  interrupt queues each message and executes ``sev``, so a message arriving
+  just before ``wfe`` is not missed.
+* Every time the loop wakes, it counts the wake-up in the core's heartbeat,
+  kicks the watchdog and polls the supervisor, if set, then checks for a
+  message.
 * ``IPI_MSG_SHM_WINDOW`` maps the window (see :doc:`shared_memory`); it is
   not answered.
 * ``IPI_MSG_DOORBELL`` is a request: the loop calls its handler, or replies
@@ -141,5 +159,6 @@ One handler per type
 
 Idle
    Between messages the core sleeps in ``wfe``, with interrupts enabled. Any
-   interrupt wakes it; the loop then kicks the watchdog, if set, and checks
+   interrupt wakes it, the other core's ``GIC_SGI_WAKE`` included; the loop
+   then counts, kicks the watchdog, polls the supervisor, if set, and checks
    for a message.

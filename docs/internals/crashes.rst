@@ -231,9 +231,44 @@ does not map. That hole is the stack's guard:
 
 The data abort handler compares ``DFAR`` with ``_stack_end``: an address in
 the 64 KiB below it is reported as a **stack overflow**, anything else as a
-data abort. The handler runs in Abort mode on its own stack, so the
-overflowed stack does not get in the way.
+data abort (but see `Expected data aborts`_ below). The handler runs in
+Abort mode on its own stack, so the overflowed stack does not get in the way.
 
 Only the System stack is guarded: the other mode stacks sit above it, and an
 overflowing IRQ stack would run into the top of the System stack unnoticed
 (see :doc:`limitations`).
+
+Expected data aborts
+--------------------
+
+Some data aborts are not crashes, e.g. reading memory another processor can
+power off. Code that expects one registers a **fixup** with
+``panic_set_data_abort_fixup(fixup)`` (``panic.h``). For every data abort,
+the handler first calls ``fixup(pc, far)``, with the faulting instruction and
+the address it accessed:
+
+* it returns 0: a crash, as usual;
+* it returns an address: the handler overwrites the ``lr`` that
+  ``DataAbortHandler`` saved at the top of the Abort stack, so that its
+  return (``lr - 8``) lands there instead of retrying the faulting
+  instruction.
+
+``panic.c`` knows nothing else about it. The fixup runs inside the data abort
+handler: it must only compare, never access anything that could abort again.
+One fixup at a time.
+
+The only user is R5_0's supervisor, which reads R5_1's heartbeat and crash
+record in R5_1's TCM, which remoteproc can power off at any moment (see
+:doc:`watchdog`). It reads them with ``probe_read32(addr, &value)``, a
+naked function of a few instructions in ``src/core/supervisor.cpp``: the
+compiler adds nothing, so its first instruction, at the function's own
+address, is the only load. Its fixup returns ``probe_read32_fault``, so the
+read returns ``false``, only for exactly that fault: the faulting instruction
+is the first of ``probe_read32``, and the address is in R5_1's heartbeat or
+crash record (``0xFFEBFFC0``–``0xFFEBFFFF``). Any other fault, in the probe or
+not, is a crash.
+
+It only helps if the bad read aborts. A read of powered-off memory could in
+principle hang the bus instead: that is why the supervisor checks the power
+state first, so the race window is a few cycles.
+

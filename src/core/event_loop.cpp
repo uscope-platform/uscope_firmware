@@ -2,11 +2,14 @@
 
 #include "event_loop.hpp"
 
+#include <bit>
 #include <cstdio>
 #include <initializer_list>
 
 #include "git_version.h"
 #include "gic.h"
+#include "heartbeat.h"
+#include "regs/pmu.hpp"
 #include "ipi.h"
 #include "panic.h"
 #include "shm.h"
@@ -36,8 +39,15 @@ void EventLoop::init()
     gic_init();
     ipi_init();
 
+    // The other core can wake this loop (R5_0's supervisor wakes R5_1's):
+    // the lowest priority that is let through, below everything else
+    gic_enable_sgi(GIC_SGI_WAKE, wake_priority);
+
     if (wdt_enabled_)
         start_watchdog();
+    if (supervise_)
+        start_supervisor();
+    heartbeat_start();
     irq_enable();
 }
 
@@ -50,6 +60,19 @@ void watchdog_expired(void *)
 }
 
 } // namespace
+
+void EventLoop::start_supervisor()
+{
+    if (R5_CORE != 0)
+        panic(PANIC_ABORT, "supervisor: only R5_0 supervises R5_1");
+    if (!supervisor_.start(supervise_timeout_ms_, on_stall_, on_stall_ctx_))
+        panic(PANIC_ABORT, "supervisor: cannot start it");
+    std::printf("supervisor: watching R5_1, %lu ms\n",
+                static_cast<unsigned long>(supervise_timeout_ms_));
+    std::printf("supervisor: PWR_STATE 0x%08lx\n",
+                static_cast<unsigned long>(
+                    std::bit_cast<std::uint32_t>(uscope::regs::pmu::pwr_state.read())));
+}
 
 void EventLoop::start_watchdog()
 {
@@ -65,14 +88,17 @@ void EventLoop::start_watchdog()
 // core's event register. If the message lands between ipi_receive() and wfe,
 // the event register is already set and wfe returns at once; otherwise the
 // core sleeps until the interrupt wakes it. A wake-up for any other reason
-// (another interrupt, a sev from the other core) just goes round the loop
+// (another interrupt, such as the other core's GIC_SGI_WAKE) just goes round the loop
 // again, kicking the watchdog: every interrupt taken wakes wfe, so with a
 // periodic one (the scheduler tick) the loop goes round at least that often.
 void EventLoop::wait_for_message(ipi_msg &msg)
 {
     for (;;) {
+        heartbeat_loop();
         if (wdt_enabled_)
             wdt_kick();
+        if (supervise_)
+            supervisor_.poll();
         if (ipi_receive(IPI_LINUX, &msg))
             return;
         __asm__ volatile("wfe" ::: "memory");

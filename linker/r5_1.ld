@@ -9,13 +9,14 @@
 MEMORY
 {
     ATCM (rwx) : ORIGIN = 0x00000000, LENGTH = 64K
-    BTCM (rw)  : ORIGIN = 0x00020000, LENGTH = 64K - 32
+    BTCM (rw)  : ORIGIN = 0x00020000, LENGTH = 64K - 64
 
     /*
-     * Last 32 bytes of BTCM: the crash record (src/runtime/panic.h),
-     * readable from Linux at 0xFFEBFFE0 after a panic.
+     * Last 64 bytes of BTCM: the heartbeat (src/runtime/heartbeat.h) at
+     * 0xFFEBFFC0 and the crash record (src/runtime/panic.h), readable from
+     * Linux at 0xFFEBFFE0 after a panic.
      */
-    CRASH (rw) : ORIGIN = 0x00020000 + 64K - 32, LENGTH = 32
+    CRASH (rw) : ORIGIN = 0x00020000 + 64K - 64, LENGTH = 64
 }
 
 REGION_ALIAS("REGION_BOOT", ATCM);

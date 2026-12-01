@@ -10,7 +10,8 @@
  *   REGION_CODE     text, read-only data                      (ATCM or DDR)
  *   REGION_STACK    all stacks (first), TCM_DATA variables    (BTCM)
  *   REGION_DATA     data, bss                                 (BTCM or DDR)
- *   REGION_CRASH    crash record, read by Linux after a panic (end of BTCM)
+ *   REGION_CRASH    heartbeat and crash record, read by the other core and
+ *                   Linux (end of BTCM)
  * The TCM-only scripts (r5_<core>.ld) alias BOOT and CODE to ATCM, STACK and
  * DATA to BTCM; the DDR scripts (r5_<core>_ddr.ld, R5_DDR=ON) put CODE and
  * DATA in the two halves of the core's DDR carve-out.
@@ -220,6 +221,14 @@ SECTIONS
      * panic() and read by Linux through the core's global TCM address. Not
      * loaded, not cleared by the startup code: panic_init() resets it.
      */
+    /*
+     * Heartbeat (struct heartbeat, src/runtime/heartbeat.h), read by R5_0 to
+     * supervise R5_1, just below the crash record. Not loaded.
+     */
+    .heartbeat (NOLOAD) : {
+        KEEP (*(.heartbeat))
+    } > REGION_CRASH
+
     .crash_record (NOLOAD) : {
         KEEP (*(.crash_record))
     } > REGION_CRASH
@@ -237,6 +246,10 @@ ASSERT(_vector_table == ORIGIN(REGION_BOOT) && ORIGIN(REGION_BOOT) == 0,
 /* Linux reads the crash record at BTCM offset 0xFFE0: keep both sides in step */
 ASSERT(ADDR(.crash_record) == 0x2FFE0 && SIZEOF(.crash_record) == 32,
        "the crash record must be the last 32 bytes of BTCM (0x2FFE0)")
+
+/* R5_0 reads R5_1's heartbeat at BTCM offset 0xFFC0 */
+ASSERT(ADDR(.heartbeat) == 0x2FFC0 && SIZEOF(.heartbeat) == 32,
+       "the heartbeat must be the 32 bytes below the crash record (0x2FFC0)")
 
 /* The System stack must start at the bottom of BTCM: the unmapped hole below is its guard */
 ASSERT(_stack_end == ORIGIN(REGION_STACK),
