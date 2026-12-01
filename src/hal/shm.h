@@ -63,6 +63,9 @@ volatile void *shm_at(size_t offset, size_t len);
 #define SHM_LOG_SIZE        8192U           /* the last 8 KiB of the window */
 #define SHM_LOG_MAGIC       0x474F4C55U     /* "ULOG" */
 
+/* Output kept from before the first window, copied into its log (startup) */
+#define SHM_EARLY_LOG_SIZE  1024U
+
 /*
  * Start of the log area. A ring buffer with a single writer, the firmware,
  * and any number of readers on the Linux side:
@@ -74,8 +77,9 @@ volatile void *shm_at(size_t offset, size_t len);
  * - A reader keeps its own position `tail`: (head - tail) mod
  *   SHM_LOG_HEAD_WRAP bytes are new; if that exceeds `size`, the oldest
  *   were overwritten before it read them.
- * - `lost` counts bytes written before any window existed, which had nowhere
- *   to go.
+ * - `lost` counts bytes written before any window existed that did not fit
+ *   in the first SHM_EARLY_LOG_SIZE bytes, which are kept and come first in
+ *   the log.
  *
  * The firmware fills in the header when a window is mapped, writing `magic`
  * last.
@@ -84,7 +88,7 @@ struct shm_log {
     uint32_t magic;     /* SHM_LOG_MAGIC once the header is valid */
     uint32_t size;      /* bytes in data[]: SHM_LOG_SIZE - 16 = 8176 */
     uint32_t head;      /* bytes written, modulo SHM_LOG_HEAD_WRAP */
-    uint32_t lost;      /* bytes dropped before the window existed */
+    uint32_t lost;      /* bytes dropped before the window existed (past the first 1 KiB) */
     uint8_t data[];
 };
 
@@ -93,7 +97,8 @@ struct shm_log {
 
 /*
  * Append `len` bytes to the log. Returns `len`: output is never refused.
- * Without a window, the bytes are counted as lost. Call from one context
+ * Without a window, the first SHM_EARLY_LOG_SIZE bytes are kept for the log
+ * of the first window, and the rest counted as lost. Call from one context
  * only (the background): the ring has a single writer and no locking.
  */
 size_t shm_log_write(const void *buf, size_t len);

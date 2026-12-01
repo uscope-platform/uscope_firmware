@@ -27,8 +27,9 @@ Plain C stdio works:
 * Every common conversion works, floating point included (``%f``, ``%e``,
   ``%g``), except ``%n``. ``putc``, ``fflush`` and the rest of stdio are not
   routed to the log (see :doc:`../internals/runtime`).
-* Output written before the core has its window is lost; the log header
-  counts how many bytes.
+* Output written before the core has its window, such as startup messages,
+  is kept, up to 1 KiB, and comes first in the log once the window arrives.
+  Anything beyond that is lost; the log header counts how many bytes.
 
 Reading
 -------

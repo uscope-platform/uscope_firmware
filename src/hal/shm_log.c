@@ -5,6 +5,7 @@
  */
 
 #include <stdint.h>
+#include <string.h>
 
 #include "shm.h"
 
@@ -14,6 +15,14 @@ _Static_assert(SHM_LOG_HEAD_WRAP > SHM_LOG_DATA_SIZE, "head wrap too small");
 _Static_assert(SHM_MIN_SIZE >= 2U * SHM_LOG_SIZE, "window too small for the log area");
 
 static volatile struct shm_log *log_area;   /* NULL until a window is mapped */
+
+/*
+ * Output before the first window: startup messages, printed before Linux has
+ * sent the window. Kept here and copied into the log when the window comes;
+ * what does not fit is counted as lost.
+ */
+static uint8_t early_log[SHM_EARLY_LOG_SIZE];
+static uint32_t early_len;
 static uint32_t lost_before_window;
 
 static inline void dmb(void)
@@ -37,6 +46,14 @@ void shm_log_attach(volatile void *window, size_t size)
 
     lost_before_window = 0U;
     log_area = log;
+
+    /* The output kept from before the window, first in the log */
+    if (early_len != 0U) {
+        uint32_t n = early_len;
+
+        early_len = 0U;
+        shm_log_write(early_log, n);
+    }
 }
 
 size_t shm_log_write(const void *buf, size_t len)
@@ -46,7 +63,12 @@ size_t shm_log_write(const void *buf, size_t len)
     uint32_t head, idx, n;
 
     if (!log) {
-        lost_before_window += len;
+        uint32_t room = SHM_EARLY_LOG_SIZE - early_len;
+        uint32_t keep = len < room ? len : room;
+
+        memcpy(&early_log[early_len], buf, keep);
+        early_len += keep;
+        lost_before_window += len - keep;
         return len;
     }
 

@@ -94,7 +94,9 @@ Linux side. A 16-byte header, then 8176 bytes of data:
      - bytes ever written, modulo ``size << 19``.
    * - ``+12``
      - ``lost``
-     - bytes written before any window existed.
+     - bytes written before any window existed that did not fit in the
+       firmware's 1 KiB early buffer. The first 1 KiB is kept, and starts the
+       log.
    * - ``+16``
      - ``data[]``
      - the ring: byte *n* of the output is at ``data[n % size]``.
